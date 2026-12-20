@@ -46,7 +46,8 @@ A live run works like this:
 
 - Live runs are off unless `LIVE_ENABLED=true` and the key, model, prices, MCP URL and a durable store are all set.
 - Preset IDs only. Any other body is rejected before a model is called. No visitor text reaches the model.
-- 12 live runs an hour per visitor and 40 a day in total. Both can be changed.
+- A cap on live runs per visitor per hour and a cap per day. The defaults are 12 and 40, and both can be changed with
+  environment variables. `GET /api/status` reports the values in force.
 - The same preset within 10 minutes replays the stored run instead of calling the model again.
 - A monthly budget guard (default $30) that counts a run before it starts, and counts the worst case if a call fails.
 - A model call that hasn't answered in 60 seconds is abandoned and counted as a worst-case run.
