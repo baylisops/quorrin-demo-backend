@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 // Every setting comes from environment variables. Nothing here has a default that spends money:
 // live runs stay off until LIVE_ENABLED is "true" and every value the guard needs is present.
 
@@ -7,6 +9,7 @@ export interface Config {
   mcpToken: string | null;
   mcpPublicUrl: string | null;
   adminToken: string | null;
+  visitorSalt: string | null;
   allowedOrigins: string[];
   model: string | null;
   priceInPerMTok: number | null;
@@ -39,6 +42,7 @@ export function readConfig(env: Record<string, string | undefined>, durableStore
     mcpToken: env.MCP_TOKEN || null,
     mcpPublicUrl: env.MCP_PUBLIC_URL || null,
     adminToken: env.ADMIN_TOKEN || null,
+    visitorSalt: env.VISITOR_SALT || null,
     allowedOrigins: (env.ALLOWED_ORIGINS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     model: env.MODEL || null,
     priceInPerMTok: numOrNull(env.PRICE_IN_PER_MTOK),
@@ -70,6 +74,9 @@ export function redisCredentials(env: Record<string, string | undefined>): { url
 export function liveBlocker(c: Config): string | null {
   if (!c.liveEnabled) return "switched_off";
   if (!c.apiKey || !c.mcpToken || !c.mcpPublicUrl || !c.model) return "not_configured";
+  // Without a salt a visitor's counter key could be worked back to an IP address, and without an
+  // allowed origin no page could call the run endpoint. Either one missing keeps live runs off.
+  if (!c.visitorSalt || c.allowedOrigins.length === 0) return "not_configured";
   if (c.priceInPerMTok === null || c.priceOutPerMTok === null) return "prices_not_set";
   if (!c.durableStore) return "no_durable_store";
   return null;
@@ -77,3 +84,11 @@ export function liveBlocker(c: Config): string | null {
 
 export const worstCaseRunUsd = (c: Config) =>
   ((c.priceInPerMTok ?? 0) * c.inputTokenCeiling + (c.priceOutPerMTok ?? 0) * c.maxTokens) / 1_000_000;
+
+// A visitor is counted by a keyed hash of their IP address and the day, never by the address itself.
+// The key is VISITOR_SALT. Without the salt the hash cannot be recomputed, and live runs stay off
+// when it is missing (see liveBlocker).
+export const visitorHash =
+  (salt: string) =>
+  (text: string): Promise<string> =>
+    Promise.resolve(createHmac("sha256", salt).update(text).digest("hex"));

@@ -32,10 +32,15 @@ export class MemoryStore implements Store {
     this.data.set(key, { value: String(total), expires: hit ? hit.expires : this.now() + ttlSeconds * 1000 });
     return total;
   }
+  /** Every key held right now. For tests. */
+  keys(): string[] {
+    return [...this.data.keys()].filter((key) => this.live(key) !== undefined);
+  }
 }
 
-// Upstash Redis over its REST API, so no Redis client is needed. Unit-tested with a mocked fetch only:
-// it has not been run against a real Upstash database yet.
+// Upstash Redis over its REST API, so no Redis client is needed. The automated tests use a mocked fetch.
+// It has run against the real database in production since Dec 20, 2026, and test/upstash.integration.test.ts
+// exercises it against a real database when credentials are supplied.
 export class UpstashStore implements Store {
   constructor(
     private url: string,
@@ -55,7 +60,8 @@ export class UpstashStore implements Store {
   }
   async get(key: string) {
     const [value] = await this.pipeline([["GET", key]]);
-    return typeof value === "string" ? value : value === null || value === undefined ? null : String(value);
+    // Redis answers GET with a string, a number for a counter on some plans, or null. Anything else is not a value.
+    return typeof value === "string" ? value : typeof value === "number" ? String(value) : null;
   }
   async set(key: string, value: string, ttlSeconds?: number) {
     await this.pipeline([ttlSeconds ? ["SET", key, value, "EX", ttlSeconds] : ["SET", key, value]]);
@@ -85,26 +91,51 @@ const MICRO = 1_000_000;
 
 export type Refusal = "rate_limited" | "daily_limit" | "budget";
 
-// Counts the run before the model is called, so two requests at once cannot both slip under a limit.
+const spendKey = (now: Date) => `spend:${monthKey(now)}`;
+const MONTH_TTL = 40 * 86_400;
+
+// Reserves everything a run needs before the model is called: its worst-case cost against the monthly
+// budget, one of the visitor's runs this hour and one of today's runs. Each counter is raised in a
+// single step, so requests that arrive at the same instant cannot all slip under a limit.
+// When a later limit refuses the run, what was reserved for it is handed back.
 export async function reserveRun(store: Store, limits: Limits, now: Date, visitor: string): Promise<Refusal | null> {
-  const spent = Number((await store.get(`spend:${monthKey(now)}`)) ?? 0) / MICRO;
-  if (spent + limits.worstCaseRunUsd > limits.monthlyBudgetUsd) return "budget";
-  const perIp = await store.incrBy(`ip:${visitor}:${hourKey(now)}`, 1, 3600);
-  if (perIp > limits.perIpPerHour) return "rate_limited";
+  const worst = Math.round(limits.worstCaseRunUsd * MICRO);
+  const spent = await store.incrBy(spendKey(now), worst, MONTH_TTL);
+  if (spent > Math.round(limits.monthlyBudgetUsd * MICRO)) {
+    await store.incrBy(spendKey(now), -worst, MONTH_TTL);
+    return "budget";
+  }
+  const ipKey = `ip:${visitor}:${hourKey(now)}`;
+  const perIp = await store.incrBy(ipKey, 1, 3600);
+  if (perIp > limits.perIpPerHour) {
+    await store.incrBy(spendKey(now), -worst, MONTH_TTL);
+    return "rate_limited";
+  }
   const today = await store.incrBy(`day:${dayKey(now)}`, 1, 90_000);
-  if (today > limits.perDay) return "daily_limit";
+  if (today > limits.perDay) {
+    await store.incrBy(spendKey(now), -worst, MONTH_TTL);
+    await store.incrBy(ipKey, -1, 3600);
+    return "daily_limit";
+  }
   return null;
 }
 
-export async function recordSpend(store: Store, now: Date, costUsd: number): Promise<void> {
-  await store.incrBy(`spend:${monthKey(now)}`, Math.round(costUsd * MICRO), 40 * 86_400);
-  await store.incrBy("runs:cost_micro", Math.round(costUsd * MICRO), 400 * 86_400);
-  await store.incrBy("runs:count", 1, 400 * 86_400);
+// After a run that answered: swap the worst-case reservation for what the run really cost, and count
+// it in the average. A run that failed is not settled: its worst-case reservation stays in the month's
+// spend, because the call may still have been billed, and it never enters the average.
+export async function settleRun(store: Store, now: Date, limits: Limits, costUsd: number): Promise<void> {
+  const worst = Math.round(limits.worstCaseRunUsd * MICRO);
+  const cost = Math.round(costUsd * MICRO);
+  await store.incrBy(spendKey(now), cost - worst, MONTH_TTL);
+  await store.incrBy("ok:cost_micro", cost, 400 * 86_400);
+  await store.incrBy("ok:count", 1, 400 * 86_400);
 }
 
+// The month's counted spend, and the number and average cost of runs that answered.
+// These use their own counters, started with this version, so no failed run is in the average.
 export async function spendSoFar(store: Store, now: Date) {
-  const month = Number((await store.get(`spend:${monthKey(now)}`)) ?? 0) / MICRO;
-  const count = Number((await store.get("runs:count")) ?? 0);
-  const total = Number((await store.get("runs:cost_micro")) ?? 0) / MICRO;
-  return { monthUsd: month, runs: count, averageRunUsd: count > 0 ? total / count : null };
+  const month = Number((await store.get(spendKey(now))) ?? 0) / MICRO;
+  const count = Number((await store.get("ok:count")) ?? 0);
+  const total = Number((await store.get("ok:cost_micro")) ?? 0) / MICRO;
+  return { monthUsd: Math.max(month, 0), runs: count, averageRunUsd: count > 0 ? total / count : null };
 }

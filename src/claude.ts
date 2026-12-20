@@ -2,10 +2,11 @@
 // response into a trace. The visitor never supplies any text: the request text is built here from a preset.
 
 import type { Config } from "./config.js";
-import { decide, type RequestInput } from "./engine.js";
-import { getPart } from "./lookups.js";
+import type { RequestInput } from "./engine.js";
+import { logEvent } from "./log.js";
 import { CHECK_SHORT, CHECK_TEXT } from "./reference.js";
 import type { Outcome, Trace, TraceStep } from "./types.js";
+import { verify, type ModelAnswer } from "./verify.js";
 
 export const SERVER_NAME = "quorrin";
 
@@ -67,16 +68,7 @@ export interface ApiResponse {
   content?: Block[];
   usage?: { input_tokens?: number; output_tokens?: number };
   model?: string;
-}
-
-interface ModelAnswer {
-  result: Outcome;
-  goes_to: string;
-  deciding_check: number;
-  why: string;
-  next_step: string;
-  checks: { check: number; applies: boolean; evidence: string }[];
-  numbers: Record<string, unknown> | null;
+  stop_reason?: string | null;
 }
 
 export class BadModelOutput extends Error {}
@@ -111,7 +103,7 @@ function parseAnswer(text: string): ModelAnswer {
     checks: Array.isArray(a.checks)
       ? a.checks.filter((c) => c && typeof c.check === "number").map((c) => ({ check: c.check, applies: c.applies === true, evidence: String(c.evidence ?? "") }))
       : [],
-    numbers: a.numbers && typeof a.numbers === "object" ? (a.numbers as Record<string, unknown>) : null,
+    numbers: a.numbers && typeof a.numbers === "object" ? (a.numbers) : null,
   };
 }
 
@@ -122,27 +114,6 @@ function parseJson(text: string): Record<string, unknown> {
   } catch {
     return { text };
   }
-}
-
-// Compares two JSON values without caring about key order.
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const ka = Object.keys(a as object).sort();
-  const kb = Object.keys(b as object).sort();
-  if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
-  return ka.every((k) => sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
-}
-
-// Did get_part hand the model the same price-book row this server holds for the request's part?
-// true or false when the run looked the part up. null when it never did, so there is nothing to compare.
-// A lookup of a different part number than the request's counts as a mismatch.
-export function priceBookRowMatches(steps: TraceStep[], r: RequestInput): boolean | null {
-  const calls = steps.filter((s) => s.type === "lookup" && s.source?.tool === "get_part");
-  if (calls.length === 0) return null;
-  const call = calls.filter((s) => s.inputs?.["part_number"] === r.part).at(-1);
-  if (!call || call["is_error"] === true) return false;
-  return sameJson(call.outputs ?? {}, getPart(r.part ?? ""));
 }
 
 export interface RunResult {
@@ -175,9 +146,9 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
     add({
       type: "lookup",
       caption: CAPTIONS[b.name] ?? `Called ${b.name}`,
-      source: { kind: "mcp", server: String(b.server_name ?? SERVER_NAME), tool: b.name },
+      source: { kind: "mcp", server: typeof b.server_name === "string" ? b.server_name : SERVER_NAME, tool: b.name },
       reported_by: "api",
-      inputs: (b.input as Record<string, unknown>) ?? {},
+      inputs: b.input !== null && typeof b.input === "object" && !Array.isArray(b.input) ? (b.input) : {},
       outputs: textBlock ? parseJson(String(textBlock.text)) : { error: "no result returned" },
       is_error: result?.is_error === true,
     });
@@ -198,24 +169,15 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
   if (answer.numbers) add({ type: "calculation", caption: "Worked the numbers", reported_by: "model", outputs: answer.numbers });
   answer.checks.filter((k) => k.check > 5).forEach(check);
 
-  const expected = decide(r);
-  const wording = /\bapproved\b/i.test(`${answer.why} ${answer.next_step}`);
-  const matchesReference = expected.result === answer.result && expected.goesTo === answer.goes_to && expected.check === answer.deciding_check;
-  // A real comparison of the row get_part returned with this server's own copy. Left out of the
-  // trace when the run never looked the part up, so the page shows nothing for it.
-  const rowMatches = priceBookRowMatches(steps, r);
-  const verified = !wording && matchesReference && rowMatches !== false;
+  // The server's own checks. See verify.ts for exactly what each one compares.
+  const verdict = verify(r, answer, steps, res.stop_reason ?? null);
+  const verified = verdict.verified;
   add({
     type: "verify",
     caption: "Checked against the reference calculation",
     source: { kind: "server", name: "reference calculation" },
     reported_by: "server",
-    outputs: {
-      ...(rowMatches === null ? {} : { price_book_row_matches: rowMatches }),
-      matches_reference: matchesReference,
-      approval_wording_found: wording,
-      reference: { result: expected.result, goes_to: expected.goesTo, deciding_check: expected.check },
-    },
+    outputs: verdict.outputs,
   });
 
   const inTok = res.usage?.input_tokens ?? 0;
@@ -276,14 +238,16 @@ export async function runLive(c: Config, r: RequestInput, fetchImpl: typeof fetc
   if (!res.ok) {
     // Log the API's own status, error type and message so a failed run can be diagnosed.
     // The key is never part of an error body, and no request header is logged.
-    let detail = "";
+    let type = "unknown";
+    let message = "no readable error body";
     try {
       const err = ((await res.json()) as { error?: { type?: unknown; message?: unknown } }).error;
-      detail = `${String(err?.type ?? "unknown")}: ${String(err?.message ?? "").slice(0, 300)}`;
+      if (typeof err?.type === "string") type = err.type;
+      message = typeof err?.message === "string" ? err.message.slice(0, 300) : "";
     } catch {
-      detail = "no readable error body";
+      // keep the defaults
     }
-    console.error(`model call failed: HTTP ${res.status} ${detail}`);
+    logEvent("model_call_failed", { preset: r.id, http_status: res.status, error_type: type, error_message: message });
     throw new Error(`model call failed with status ${res.status}`);
   }
   const body = (await res.json()) as ApiResponse;

@@ -8,9 +8,9 @@ for a person to decide. The agent recommends, flags or routes. It never approves
 
 Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
 
-**Status on 2026-12-20:** deployed and tested. Three live runs were made on Dec 20, 2026 and each matched the
-reference calculation. Live runs are switched on and off at the server; the demo page shows whether they are on
-right now. What has and has not been confirmed is listed [below](#confirmed-and-not-confirmed).
+**Status:** deployed. Live runs are switched on and off at the server, and the demo page shows whether they are on
+right now. What has been confirmed against the real services, and what has not, is listed
+[below](#confirmed-and-not-confirmed).
 
 **Who did what:** Mike Baylis wrote the brief and the rules the agent must never break. Claude, Anthropic's AI
 model, wrote the code. Mike ran the agent's test runs shown on the demo page, and every result was scored against
@@ -26,34 +26,99 @@ backend, `GET /api/status` and `POST /api/run`, and nothing else.
 | Route | What it does |
 | --- | --- |
 | `POST /api/run` | Body `{"preset":"SPR-101"}`. One of five preset requests only. Returns `{trace, verified, cached}`. |
-| `GET /api/status` | Whether live runs are on, the limits, and this month's spend. No secrets. |
-| `POST /api/admin/live` | Body `{"on":false}` with an admin token. The off switch. No redeploy needed. |
+| `GET /api/status` | Whether live runs are on, the limits in force, this month's counted spend, and the number and average cost of runs that answered. No secrets. Open to anyone. |
+| `POST /api/admin/live` | Body `{"on":false}` with the admin token. The off switch. No redeploy needed. |
 | `ALL /api/mcp` | The MCP server: `get_rules`, `get_part`, `get_customer`, `get_agreements`. Read-only. Needs its own token. |
 
 A live run works like this:
 
 1. The server turns the preset into request text. The visitor supplies no text at all.
-2. It calls the Claude Messages API with the MCP connector pointed at `/api/mcp`, so the model looks up the
+2. It reserves the run against the limits and the monthly budget. If any of them refuses, the model is not called.
+3. It calls the Claude Messages API with the MCP connector pointed at `/api/mcp`, so the model looks up the
    rules, the part, the customer and the agreements through four read-only tools.
-3. It builds a trace from the API's own `mcp_tool_use` and `mcp_tool_result` blocks. The lookup steps on the page
+4. It builds a trace from the API's own `mcp_tool_use` and `mcp_tool_result` blocks. The lookup steps on the page
    are what the API reported, not the model's account of what it did.
-4. It checks the model's answer against a reference calculation in `src/engine.ts`: the result, who it goes
-   to and the deciding check. It also compares the price-book row `get_part` returned with its own copy. A run
-   that fails either check, or is worded as an approval, is returned with `verified: false`, and the page does
-   not show it.
+5. Plain code in `src/verify.ts` checks the run. A run that fails any check comes back with `verified: false`.
+   The page does not show it, and it is never stored for replay.
 
-## Guardrails, each covered by a test
+## What "verified" means
 
-- Live runs are off unless `LIVE_ENABLED=true` and the key, model, prices, MCP URL and a durable store are all set.
-- Preset IDs only. Any other body is rejected before a model is called. No visitor text reaches the model.
-- A cap on live runs per visitor per hour and a cap per day. The defaults are 12 and 40, and both can be changed with
-  environment variables. `GET /api/status` reports the values in force.
-- The same preset within 10 minutes replays the stored run instead of calling the model again.
-- A monthly budget guard (default $30) that counts a run before it starts, and counts the worst case if a call fails.
-- A model call that hasn't answered in 60 seconds is abandoned and counted as a worst-case run.
-- An admin off switch stored outside the code.
-- The API key is read from the environment, sent only to api.anthropic.com, and never returned or logged.
-- IP addresses are never stored. A visitor is counted by a salted hash that changes every day.
+All of these must hold. Each is reported by name in the trace's last step, so a failed run says which one failed.
+
+| Field in the trace | What the server compared |
+| --- | --- |
+| `matches_reference` | The model's result, approver and deciding check equal the reference calculation in `src/engine.ts`. |
+| `lookups_match` | Every lookup this request's answer depends on was made, with the right input, without an error, and returned exactly the server's own copy of that data. The rules and the price-book row are always needed. The customer is needed when the deciding check is 3 or later, the agreements when it is 6 or later. So a run that stops at an export-controlled part after reading the rules and the part is complete. Extra lookups are allowed. |
+| `price_book_row_matches` | The row `get_part` returned for the request's part equals the server's own row. Left out when the run never looked the part up. |
+| `numbers_match` | The model's quantity break, book price, discount, margin and agreement price equal the reference: prices to the cent, discount and margin to two decimals of a percent. When checks 1 to 5 decide, the model must have worked no numbers at all. When two agreements are active (check 6) the rules define no single agreement price, so that one field is not compared, and the numbers may be left out. |
+| `check_answers_agree` | The model's own yes or no on each check it listed does not contradict the result: no earlier check says yes, and the deciding check does not say no. |
+| `approval_wording_found` | Must be false. Looks in the reason and the next step for the word "approved", "I approve" or "we approve", "approval granted", or a sentence that opens by telling the reader to approve. The right answers themselves say things like "the Pricing Director decides whether to approve", so the word "approve" alone is not a fault. |
+| `price_in_next_step` | Must be false. Looks in the next step for a currency sign or code, a number with two decimals that is not a percentage, or a sum. "30%" passes. |
+| `model_finished_its_answer` | The API reported `stop_reason: "end_turn"`, so the answer was not cut off or refused. |
+
+What it does not cover: the model's wording beyond those two patterns, and the short evidence text it writes for
+each check. A price written out in words, or a whole number with no currency sign, would get past the next-step
+check. Those stay the model's own words.
+
+## Guardrails
+
+Each one has a block of tests with the same number in `test/backend.test.ts`, and a test fails if this list and
+those blocks stop matching.
+
+1. **Live runs are off unless everything they need is set.** `LIVE_ENABLED=true`, the API key, the model, its
+   prices, the MCP address and token, the visitor salt, at least one allowed origin and a durable store. If the
+   store cannot be reached, the server answers 503 and calls nothing.
+2. **Only the demo page can start a run.** `POST /api/run` needs an `Origin` header that is on the allowed list and
+   `content-type: application/json`. Anything else gets 403 or 415 before a counter is touched.
+   `GET /api/status` stays open.
+3. **Preset requests only.** The body must be exactly `{"preset": "<one of five IDs>"}`. The request text is built
+   on the server, so no visitor text reaches the model.
+4. **A cap per visitor per hour and a cap per day.** The defaults are 12 and 40, both can be changed with
+   environment variables, and `GET /api/status` reports the values in force. Each counter is raised in one step
+   before the model is called, so requests that arrive together cannot all slip under a cap.
+5. **The same preset inside the cache window replays the stored run.** The default window is 10 minutes. Only a
+   verified run is stored, and a stored entry that is damaged is ignored.
+6. **A monthly budget, reserved before the model is called.** The default is $30. A run's worst-case cost is added
+   to the month's spend before the call and swapped for the real cost afterwards. If the call fails, the worst case
+   stays counted, because the call may still have been billed. Failed runs are not part of the average cost that
+   `GET /api/status` reports.
+7. **A model call that has not answered in 60 seconds is abandoned** and counted as a worst-case run.
+8. **An off switch that needs no redeploy.** `POST /api/admin/live` with the admin token. Tokens are compared in
+   constant time.
+9. **The key and the tokens go nowhere they should not.** The API key is read from the environment, sent only to
+   api.anthropic.com, and never returned or logged. The MCP token is sent to Anthropic as the connector's
+   `authorization_token`, which is how the model reaches the MCP server, and nowhere else.
+10. **IP addresses are never stored.** A visitor is counted by a keyed hash (HMAC-SHA-256 with `VISITOR_SALT`) of
+    their IP address and the day, so the key changes every day and cannot be recomputed without the salt.
+11. **"Verified" is checked by code, not by the model.** See the table above.
+12. **The MCP server is read-only and needs its own token.** Four lookups over made-up data. Nothing writes.
+13. **A failed run can be diagnosed.** Each failure writes one structured log line with the API's status and
+    message. No key, token or request header is logged.
+
+## Threat model, in short
+
+What this is: a public demo that spends a small amount of money per run and shows made-up data. There is no
+customer data, no account and nothing to steal except the API key and the run budget.
+
+| Risk | What stops or bounds it |
+| --- | --- |
+| Someone runs up the bill | Presets only, both caps, the cache, and the budget reserved before each call (guardrails 3 to 6). In this deployment the API key also sits in its own Console workspace with a monthly spend limit. |
+| Another site or a script uses up the day's runs so real visitors are refused | The `Origin` and content-type check (guardrail 2). This stops other pages and casual scripts. It does not stop someone who forges the header from their own machine: for them the per-visitor cap applies, and the daily cap is the backstop. A determined person with many addresses could still use up a day's runs. They could not pass the budget. |
+| A visitor fakes their address to dodge the per-visitor cap | The address is read from `x-forwarded-for`, which Vercel overwrites with the connecting address. This holds on Vercel with nothing in front of it. Behind another proxy it would need revisiting. |
+| Prompt injection | No visitor text reaches the model. The request is built from a preset, and the tools return fixed made-up data. |
+| The model gives a wrong or unsafe answer | It is checked by code against the reference before the page shows it (guardrail 11). A failed run is hidden and logged. |
+| The key leaks | It lives only in the host's environment, is sent only to api.anthropic.com, and is never returned or logged (guardrail 9). |
+| The MCP endpoint is called directly | It needs its own token, and it only reads made-up data (guardrail 12). |
+
+Known limits:
+
+- The worst-case cost assumes at most 30,000 input tokens for a run. That is an assumption, not something the API
+  enforces. The run timed on Dec 20, 2026 used 6,927 input tokens. A run that answered is always counted at its
+  real cost.
+- When a limit refuses a request, what was reserved for it is handed back in a second step. Between the two steps
+  another request can be refused that would have fitted. The error is always on the side of refusing.
+- The trace says which check failed, but a hidden run is only visible in the host's logs. There is no report of
+  how often live runs fail the checks.
 
 ## Layout
 
@@ -62,42 +127,52 @@ A live run works like this:
 | `src/app.ts` | Entry point. Reads the environment and wires the real dependencies. Vercel starts here. |
 | `src/routes.ts` | The four routes. |
 | `src/claude.ts` | The system prompt, the Claude request and the trace builder. |
+| `src/verify.ts` | What "verified" means, as code. |
 | `src/config.ts` | Every setting, read from environment variables. |
-| `src/limits.ts` | Counters, cache, budget guard and the store adapters. |
+| `src/limits.ts` | Counters, the budget reservation and the store adapters. |
+| `src/log.ts` | Structured log lines. |
 | `src/mcp.ts`, `src/lookups.ts` | The MCP server and its four lookups. |
 | `src/reference.ts`, `src/engine.ts` | The made-up data and the reference calculation. |
 | `src/tests-data.ts`, `test/` | The test requests and the automated tests. |
+| `.github/workflows/ci.yml` | Typecheck, lint and tests on every push and pull request. |
 
 ## Environment variables
 
 | Name | Needed | Notes |
 | --- | --- | --- |
 | `LIVE_ENABLED` | to go live | `true` turns live runs on. Leave unset until everything else is checked. |
-| `ANTHROPIC_API_KEY` | to go live | Use a key from its own Console workspace with a monthly spend limit. Mark it Sensitive in Vercel. |
+| `ANTHROPIC_API_KEY` | to go live | Use a key from its own Console workspace with a monthly spend limit. Store it as a Secret in Vercel. |
 | `MODEL` | to go live | The model ID to call. |
 | `PRICE_IN_PER_MTOK`, `PRICE_OUT_PER_MTOK` | to go live | That model's prices in USD per million tokens, from Anthropic's pricing page. The budget guard refuses to run without them. |
 | `MCP_PUBLIC_URL` | to go live | `https://<your-deployment>/api/mcp` |
-| `MCP_TOKEN` | always | A long random string. Also sent to Anthropic as the connector's `authorization_token`. |
-| `ADMIN_TOKEN` | always | A different long random string. |
+| `MCP_TOKEN` | to go live | A long random string. Also sent to Anthropic as the connector's `authorization_token`. |
+| `VISITOR_SALT` | to go live | A long random string. The key for the visitor hash. |
+| `ALLOWED_ORIGINS` | to go live | Comma-separated origins allowed to start a run, for example `https://mikebaylis.com`. |
 | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `KV_REST_API_URL` and `KV_REST_API_TOKEN` | to go live | The durable store for counters, cache and the off switch. Either pair works. The second pair is what the Upstash integration in the Vercel Marketplace sets. |
-| `ALLOWED_ORIGINS` | always | Comma-separated origins allowed to call the API, for example `https://mikebaylis.com`. |
-| `VISITOR_SALT` | recommended | Random string mixed into the visitor hash. |
+| `ADMIN_TOKEN` | for the off switch | A different long random string. Without it the admin route refuses every request. |
 | `MONTHLY_BUDGET_USD`, `PER_IP_PER_HOUR`, `PER_DAY`, `CACHE_MINUTES`, `MAX_TOKENS`, `INPUT_TOKEN_CEILING`, `MODEL_TIMEOUT_SECONDS` | optional | Defaults: 30, 12, 40, 10, 2000, 30000, 60. |
 | `ANTHROPIC_VERSION`, `ANTHROPIC_BETA` | optional | Defaults `2026-10-21` and `mcp-client-2025-11-20`. Both were checked against Anthropic's docs on 2026-12-20. |
 
 Never commit a key or token. `.env*` files are ignored by git.
 
-## Run the tests
+## Run the checks
 
 Needs Node 22.
 
 ```
 npm install
-npm run typecheck
-npm test
+npm run check
 ```
 
-The tests use a stand-in for the Claude API and for the store, so they need no key and cost nothing.
+That runs the typecheck, the linter and the tests. The tests use a stand-in for the Claude API and for the store,
+so they need no key and cost nothing.
+
+One more test file runs the store adapter and the limits against a real Upstash database. It is skipped unless
+you give it a throwaway database:
+
+```
+TEST_UPSTASH_URL=https://... TEST_UPSTASH_TOKEN=... npm test -- upstash.integration
+```
 
 ## Deploy your own copy
 
@@ -112,7 +187,8 @@ This runs on Vercel as a Hono app with Upstash Redis as the store.
 
 ## Confirmed and not confirmed
 
-Confirmed on Dec 20, 2026, in production:
+Confirmed on Dec 20, 2026, in production, on the version before the checks in "What verified means" were
+tightened:
 
 - Three live runs, each matching the reference calculation: SPR-107 called directly, SPR-107 from the demo page,
   and the export-controlled request SPR-120 from a phone.
@@ -122,11 +198,14 @@ Confirmed on Dec 20, 2026, in production:
 - One call before those failed in under a second, before the model answered. Its status code was not captured, so
   the cause is not established. Error logging was added afterwards.
 
-Not confirmed yet:
+Not confirmed:
 
 - Three of the five presets have not been run live: SPR-101, SPR-119 and SPR-123.
-- Behaviour under many requests at once. The automated tests cover the limits one request at a time.
-- The automated tests use a stand-in for the Claude API and for the store. None of them calls either service.
+- The tightened checks have been tested against a stand-in for the Claude API only. How often a real run fails
+  one of them is not known.
+- The limits and the budget under many requests at once are tested against an in-memory store. The same tests
+  against a real Upstash database are written (`test/upstash.integration.test.ts`) and have not been run.
+- The automated tests call neither the Claude API nor a real store.
 
 ## Sources (checked 2026-12-20)
 
@@ -135,6 +214,7 @@ Not confirmed yet:
 - Workspaces and spend limits: https://platform.claude.com/docs/en/manage-claude/workspaces
 - Hono on Vercel: https://vercel.com/docs/frameworks/backend/hono
 - Vercel Functions limits: https://vercel.com/docs/functions/limitations
+- Vercel request headers: https://vercel.com/docs/headers/request-headers
 - Upstash Redis on Vercel: https://upstash.com/docs/redis/howto/vercelintegration
 
 ## Licence
