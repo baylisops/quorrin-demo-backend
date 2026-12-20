@@ -1,8 +1,8 @@
 // Entry point for Vercel. Reads the environment once and wires the real dependencies.
-import { buildApp } from "./app";
-import { readConfig, redisCredentials } from "./config";
-import { MemoryStore, UpstashStore, type Store } from "./limits";
-import { mcpHandler } from "./mcp";
+import { buildApp } from "./app.js";
+import { readConfig, redisCredentials } from "./config.js";
+import { MemoryStore, UpstashStore, type Store } from "./limits.js";
+import { mcpHandler } from "./mcp.js";
 
 const env = process.env;
 const redis = redisCredentials(env);

@@ -12,7 +12,7 @@ import {
   STALE_BEFORE,
   TODAY,
   TOP_ROLE,
-} from "./reference";
+} from "./reference.js";
 
 export function getRules() {
   return {

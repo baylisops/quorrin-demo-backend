@@ -1,11 +1,11 @@
 // The HTTP surface: one endpoint the page calls, a status endpoint, an admin switch and the MCP server.
 
 import { Hono } from "hono";
-import { BadModelOutput, runLive } from "./claude";
-import { liveBlocker, worstCaseRunUsd, type Config } from "./config";
-import type { RequestInput } from "./engine";
-import { recordSpend, reserveRun, spendSoFar, type Store } from "./limits";
-import { TESTS } from "./tests-data";
+import { BadModelOutput, runLive } from "./claude.js";
+import { liveBlocker, worstCaseRunUsd, type Config } from "./config.js";
+import type { RequestInput } from "./engine.js";
+import { recordSpend, reserveRun, spendSoFar, type Store } from "./limits.js";
+import { TESTS } from "./tests-data.js";
 
 // The only requests a visitor can run. Each is a made-up request from the rule tests.
 export const PRESET_IDS = ["SPR-101", "SPR-107", "SPR-119", "SPR-120", "SPR-123"] as const;

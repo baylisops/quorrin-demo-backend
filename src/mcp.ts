@@ -1,7 +1,7 @@
 // The MCP server: four read-only tools over made-up data. No tool writes anything.
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
-import { getAgreements, getCustomer, getPart, getRules } from "./lookups";
+import { getAgreements, getCustomer, getPart, getRules } from "./lookups.js";
 
 const text = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }] });
 

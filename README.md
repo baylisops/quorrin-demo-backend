@@ -8,7 +8,7 @@ for a person to decide. The agent recommends, flags or routes. It never approves
 
 Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
 
-**Status on 2026-12-20:** written and tested (23 automated tests). Live runs are switched off. No live run has
+**Status on 2026-12-20:** written and tested (24 automated tests). Live runs are switched off. No live run has
 been made yet, so the Claude call and the Upstash adapter have only been tested against stand-ins. The demo page
 shows replays of recorded runs until that changes. This line is updated when it does.
 

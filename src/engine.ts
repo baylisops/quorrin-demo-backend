@@ -2,7 +2,7 @@
 // This is the reference calculation: it produces the expected answer for every test
 // and the labelled sample traces. It is not the agent.
 
-import type { Outcome, Trace, TraceStep } from "./types";
+import type { Outcome, Trace, TraceStep } from "./types.js";
 import {
   AGREEMENTS,
   CHECK_SHORT,
@@ -17,7 +17,7 @@ import {
   type Agreement,
   type Customer,
   type Part,
-} from "./reference";
+} from "./reference.js";
 
 export interface RequestInput {
   id: string;

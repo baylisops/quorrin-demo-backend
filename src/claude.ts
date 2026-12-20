@@ -1,10 +1,10 @@
 // One live run: build the request, call the Messages API with the MCP connector, and turn the
 // response into a trace. The visitor never supplies any text: the request text is built here from a preset.
 
-import type { Config } from "./config";
-import { decide, type RequestInput } from "./engine";
-import { CHECK_SHORT, CHECK_TEXT } from "./reference";
-import type { Outcome, Trace, TraceStep } from "./types";
+import type { Config } from "./config.js";
+import { decide, type RequestInput } from "./engine.js";
+import { CHECK_SHORT, CHECK_TEXT } from "./reference.js";
+import type { Outcome, Trace, TraceStep } from "./types.js";
 
 export const SERVER_NAME = "quorrin";
 

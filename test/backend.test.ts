@@ -1,13 +1,14 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import expected from "./expected-from-python.json";
-import { buildApp, PRESET_IDS, presetRequest, type Deps } from "../src/app";
-import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude";
-import { liveBlocker, readConfig, redisCredentials, worstCaseRunUsd } from "../src/config";
-import { decide } from "../src/engine";
-import { MemoryStore, UpstashStore } from "../src/limits";
-import { getAgreements, getCustomer, getPart, getRules } from "../src/lookups";
-import { mcpHandler } from "../src/mcp";
-import { TESTS } from "../src/tests-data";
+import { buildApp, PRESET_IDS, presetRequest, type Deps } from "../src/app.js";
+import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude.js";
+import { liveBlocker, readConfig, redisCredentials, worstCaseRunUsd } from "../src/config.js";
+import { decide } from "../src/engine.js";
+import { MemoryStore, UpstashStore } from "../src/limits.js";
+import { getAgreements, getCustomer, getPart, getRules } from "../src/lookups.js";
+import { mcpHandler } from "../src/mcp.js";
+import { TESTS } from "../src/tests-data.js";
 
 // Test fixture values only. None of these is a real key, price or measurement.
 const ENV = {
@@ -316,5 +317,18 @@ describe("trace builder and store adapter", () => {
     await store.set("c", "v", 30);
     expect(sent[0]).toEqual({ url: "https://store.test/pipeline", auth: "Bearer store-token", body: [["INCRBY", "k", 2], ["EXPIRE", "k", 60, "NX"]] });
     expect(sent[1].body).toEqual([["SET", "c", "v", "EX", 30]]);
+  });
+});
+
+describe("deployable under plain Node", () => {
+  // Vercel runs each file as a separate ES module, and Node only finds "./x.js", never "./x".
+  it("writes every relative import in src with a .js extension", () => {
+    const bad: string[] = [];
+    for (const file of readdirSync("src")) {
+      for (const m of readFileSync(`src/${file}`, "utf8").matchAll(/from "(\.\.?\/[^"]+)"/g)) {
+        if (!m[1]!.endsWith(".js")) bad.push(`${file}: ${m[1]}`);
+      }
+    }
+    expect(bad).toEqual([]);
   });
 });
