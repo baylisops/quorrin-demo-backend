@@ -8,9 +8,9 @@ for a person to decide. The agent recommends, flags or routes. It never approves
 
 Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
 
-**Status on 2026-12-20:** written and tested (26 automated tests). Live runs are switched off. No live run has
-been made yet, so the Claude call and the Upstash adapter have only been tested against stand-ins. The demo page
-shows replays of recorded runs until that changes. This line is updated when it does.
+**Status on 2026-12-20:** written and tested (27 automated tests). The first live run, SPR-107, passed on
+Dec 20, 2026 and matched the recorded result. Live runs are switched on and off at the server; the demo page
+shows whether they are on right now.
 
 **Who did what:** Mike Baylis wrote the brief and the rules the agent must never break. Claude, Anthropic's AI
 model, wrote the code. Mike ran the agent's test runs shown on the demo page, and every result was scored against

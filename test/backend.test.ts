@@ -79,6 +79,20 @@ function harness(env: Record<string, string | undefined> = ENV, opts: { durable?
   return { app, run, calls, deps, tick: (ms: number) => (clock += ms) };
 }
 
+describe("system prompt", () => {
+  // The skill never suggests prices. On Dec 20 2026 a live run's next step added a price of its own
+  // ("74 / 0.7 = 105.71"), so the prompt now says what next_step may hold. This fails if that rule is removed.
+  it("limits next_step to the approver and the reason, with no prices, figures or calculations", async () => {
+    expect(SYSTEM_PROMPT).toContain('Never suggest a price. "next_step" names the approver and the reason only. It holds no prices, figures or calculations.');
+    expect(SYSTEM_PROMPT).toContain('"next_step":"<who decides and the reason, in words only>"');
+    expect(SYSTEM_PROMPT).not.toContain("what that person needs to do");
+    // The rule reaches the API: the request carries the same prompt.
+    const h = harness();
+    await h.run({ preset: "SPR-107" });
+    expect(h.calls[0]!.body.system).toContain("It holds no prices, figures or calculations.");
+  });
+});
+
 describe("reference calculation", () => {
   it("gives the Python reference's answer for all 43 tests", () => {
     expect(expected).toHaveLength(43);
