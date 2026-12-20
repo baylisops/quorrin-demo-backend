@@ -119,6 +119,8 @@ function parseJson(text: string): Record<string, unknown> {
 export interface RunResult {
   trace: Trace;
   verified: boolean;
+  /** Which of the server's checks failed. Empty when verified. */
+  failed: string[];
   costUsd: number;
 }
 
@@ -226,7 +228,7 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
       decided_at: null,
     },
   };
-  return { trace, verified, costUsd };
+  return { trace, verified, failed: verdict.failed, costUsd };
 }
 
 export async function runLive(c: Config, r: RequestInput, fetchImpl: typeof fetch, now: () => Date): Promise<RunResult> {

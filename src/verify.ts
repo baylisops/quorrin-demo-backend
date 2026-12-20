@@ -126,6 +126,8 @@ export const priceInText = (text: string): boolean => PRICE_PATTERNS.some((p) =>
 
 export interface Verdict {
   verified: boolean;
+  /** The names of the checks that failed, for the log. Empty when verified. */
+  failed: string[];
   outputs: Record<string, unknown>;
 }
 
@@ -139,9 +141,21 @@ export function verify(r: RequestInput, answer: ModelAnswer, steps: TraceStep[],
   const wording = approvalWording(answer.why) || approvalWording(answer.next_step);
   const price = priceInText(answer.next_step);
   const finished = stopReason === "end_turn";
-  const verified = matchesReference && lookups.ok && rowMatches !== false && numbersMatch && checksAgree && !wording && !price && finished;
+  const passed: Record<string, boolean> = {
+    matches_reference: matchesReference,
+    lookups_match: lookups.ok,
+    price_book_row_matches: rowMatches !== false,
+    numbers_match: numbersMatch,
+    check_answers_agree: checksAgree,
+    approval_wording_found: !wording,
+    price_in_next_step: !price,
+    model_finished_its_answer: finished,
+  };
+  const failed = Object.keys(passed).filter((name) => !passed[name]);
+  const verified = failed.length === 0;
   return {
     verified,
+    failed,
     outputs: {
       matches_reference: matchesReference,
       lookups_match: lookups.ok,

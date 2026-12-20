@@ -136,7 +136,9 @@ export function buildApp(deps: Deps) {
       const payload = { trace: result.trace, verified: result.verified };
       // Only a verified run is kept for replay. A run that failed the checks is never served again.
       if (result.verified) await store.set(`cache:${preset}`, JSON.stringify(payload), config.cacheMinutes * 60);
-      else logEvent("run_not_verified", { preset });
+      // A hidden run is logged with the checks it failed and the model's own next step, so it can be
+      // diagnosed. Both come from made-up data: no visitor text exists to end up in a log.
+      else logEvent("run_not_verified", { preset, failed: result.failed.join(","), next_step: result.trace.outcome.next_step.slice(0, 300) });
       return c.json({ ...payload, cached: false });
     } catch (error) {
       // The run may still have been billed, so its worst-case reservation stays counted.

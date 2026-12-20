@@ -92,8 +92,9 @@ those blocks stop matching.
     their IP address and the day, so the key changes every day and cannot be recomputed without the salt.
 11. **"Verified" is checked by code, not by the model.** See the table above.
 12. **The MCP server is read-only and needs its own token.** Four lookups over made-up data. Nothing writes.
-13. **A failed run can be diagnosed.** Each failure writes one structured log line with the API's status and
-    message. No key, token or request header is logged.
+13. **A failed run can be diagnosed.** Each failure writes one structured log line. For a failed call it holds
+    the API's status and message. For a run that was hidden it holds the names of the checks it failed and the
+    model's own next step. No key, token or request header is logged.
 
 ## Threat model, in short
 
@@ -117,8 +118,8 @@ Known limits:
   real cost.
 - When a limit refuses a request, what was reserved for it is handed back in a second step. Between the two steps
   another request can be refused that would have fitted. The error is always on the side of refusing.
-- The trace says which check failed, but a hidden run is only visible in the host's logs. There is no report of
-  how often live runs fail the checks.
+- A hidden run is only visible in the host's logs, which name the checks it failed. There is no report of how
+  often live runs fail the checks.
 
 ## Layout
 

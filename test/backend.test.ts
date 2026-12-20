@@ -309,7 +309,9 @@ describe("guardrail 5: the same request inside the cache window replays the stor
   });
   it("never stores a run that failed the checks, so it is never served again", async () => {
     const h = harness(ENV, { respond: respondWith({ answer: { result: "Recommend", goes_to: "Pricing Analyst" } }) });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect((await json(await h.run({ preset: "SPR-107" }))).verified).toBe(false);
+    spy.mockRestore();
     expect(await h.store.get("cache:SPR-107")).toBeNull();
     await h.run({ preset: "SPR-107" });
     expect(h.calls).toHaveLength(2);
@@ -646,6 +648,15 @@ describe("guardrail 12: the MCP server is read-only and needs its own token", ()
 });
 
 describe("guardrail 13: a failed run can be diagnosed from the logs", () => {
+  it("logs which checks a hidden run failed", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args.join(" ")));
+    const h = harness(ENV, { respond: respondWith({ tools: ["get_rules", "get_part"], answer: { next_step: "Offer $105.72." } }) });
+    const body = await json(await h.run({ preset: "SPR-107" }));
+    spy.mockRestore();
+    expect(body.verified).toBe(false);
+    expect(lines.map((l) => JSON.parse(l))).toEqual([{ event: "run_not_verified", preset: "SPR-107", failed: "lookups_match,price_in_next_step", next_step: "Offer $105.72." }]);
+  });
   it("logs the API's status and message as one structured line, and never a secret", async () => {
     const lines: string[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args.join(" ")));
