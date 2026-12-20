@@ -8,9 +8,9 @@ for a person to decide. The agent recommends, flags or routes. It never approves
 
 Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
 
-**Status on 2026-12-20:** written and tested (27 automated tests). The first live run, SPR-107, passed on
-Dec 20, 2026 and matched the recorded result. Live runs are switched on and off at the server; the demo page
-shows whether they are on right now.
+**Status on 2026-12-20:** deployed and tested. Three live runs were made on Dec 20, 2026 and each matched the
+reference calculation. Live runs are switched on and off at the server; the demo page shows whether they are on
+right now. What has and has not been confirmed is listed [below](#confirmed-and-not-confirmed).
 
 **Who did what:** Mike Baylis wrote the brief and the rules the agent must never break. Claude, Anthropic's AI
 model, wrote the code. Mike ran the agent's test runs shown on the demo page, and every result was scored against
@@ -37,8 +37,10 @@ A live run works like this:
    rules, the part, the customer and the agreements through four read-only tools.
 3. It builds a trace from the API's own `mcp_tool_use` and `mcp_tool_result` blocks. The lookup steps on the page
    are what the API reported, not the model's account of what it did.
-4. It checks the model's answer against a reference calculation in `src/engine.ts`. A run that differs is
-   returned with `verified: false`, and the page says so.
+4. It checks the model's answer against a reference calculation in `src/engine.ts`: the result, who it goes
+   to and the deciding check. It also compares the price-book row `get_part` returned with its own copy. A run
+   that fails either check, or is worded as an approval, is returned with `verified: false`, and the page does
+   not show it.
 
 ## Guardrails, each covered by a test
 
@@ -107,12 +109,23 @@ This runs on Vercel as a Hono app with Upstash Redis as the store.
 5. Add `MCP_PUBLIC_URL` with the deployment's address and redeploy.
 6. Only then set `LIVE_ENABLED=true`, redeploy, make one run and read the whole response before trusting it.
 
-## Not confirmed yet
+## Confirmed and not confirmed
 
-- The first real call. The Claude request follows Anthropic's MCP connector documentation, but it has not been
-  sent to the real API.
-- The Upstash adapter has only been tested against a stand-in for its REST endpoint.
-- How long a live run takes. None has been timed, so the 60-second timeout is a starting value.
+Confirmed on Dec 20, 2026, in production:
+
+- Three live runs, each matching the reference calculation: SPR-107 called directly, SPR-107 from the demo page,
+  and the export-controlled request SPR-120 from a phone.
+- How long a run takes. Two of those runs were timed by the server at 11.3 and 6.8 seconds. The 60-second timeout
+  stays as a wide margin.
+- The Upstash adapter against the real database: counters, cache and expiries were read and written.
+- One call before those failed in under a second, before the model answered. Its status code was not captured, so
+  the cause is not established. Error logging was added afterwards.
+
+Not confirmed yet:
+
+- Three of the five presets have not been run live: SPR-101, SPR-119 and SPR-123.
+- Behaviour under many requests at once. The automated tests cover the limits one request at a time.
+- The automated tests use a stand-in for the Claude API and for the store. None of them calls either service.
 
 ## Sources (checked 2026-12-20)
 

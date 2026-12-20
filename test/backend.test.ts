@@ -336,6 +336,43 @@ describe("trace builder and store adapter", () => {
     expect(trace.steps.map((s) => s.type)).toEqual(["read_request", "lookup", "lookup", "lookup", "lookup", "check", "verify"]);
     expect(buildRequest(readConfig(ENV, true), presetRequest("SPR-120")!).body.max_tokens).toBe(2000);
   });
+  // The trace used to copy the overall verified flag into price_book_row_matches. It is now a real comparison
+  // of the row get_part returned with this server's own copy, and it is left out when there is nothing to compare.
+  it("compares the price-book row the model was given with the server's own copy", () => {
+    const cfg = readConfig(ENV, true);
+    const req = presetRequest("SPR-107")!;
+    const build = (res: ApiResponse) => toTrace(cfg, req, res, new Date(0), new Date(1000));
+    const verifyOf = (res: ApiResponse) => build(res).trace.steps.at(-1)!.outputs as Record<string, unknown>;
+
+    const ok = build(canned("SPR-107"));
+    expect(ok.verified).toBe(true);
+    expect(ok.trace.steps.at(-1)!.outputs).toMatchObject({ price_book_row_matches: true, matches_reference: true });
+
+    // One changed cost in the row is caught, even though the model's answer is the right one.
+    const tampered = canned("SPR-107");
+    const result = tampered.content!.find((b) => b.type === "mcp_tool_result" && b.tool_use_id === "t2")!;
+    const cell = (result.content as { text: string }[])[0]!;
+    const row = JSON.parse(cell.text);
+    row.row.standard_cost = 70;
+    cell.text = JSON.stringify(row);
+    expect(verifyOf(tampered)).toMatchObject({ price_book_row_matches: false, matches_reference: true });
+    expect(build(tampered).verified).toBe(false);
+
+    // Looking up a different part number from the one in the request is a mismatch.
+    const otherPart = canned("SPR-107");
+    (otherPart.content!.find((b) => b.type === "mcp_tool_use" && b.name === "get_part")!.input as { part_number: string }).part_number = "QUOR-HARN-5004";
+    expect(verifyOf(otherPart).price_book_row_matches).toBe(false);
+
+    // No get_part call at all: the field is left out, not guessed.
+    const none = canned("SPR-107");
+    none.content = none.content!.filter((b) => b.name !== "get_part" && b.tool_use_id !== "t2");
+    expect("price_book_row_matches" in verifyOf(none)).toBe(false);
+
+    // A part that is not in the price book: "no row" matches the server's own "no row".
+    const unknown = { id: "SPR-124", date: "2026-12-17", customer: "C-02", part: "QUOR-CIRC-1009", quantity: 100, price: 50 };
+    const res: ApiResponse = { content: [...tool("t2", "get_part", { part_number: unknown.part }, getPart(unknown.part)), { type: "text", text: JSON.stringify({ result: "Flag", goes_to: "Requester", deciding_check: 2, why: "x", next_step: "y", checks: [], numbers: null }) }] };
+    expect(toTrace(cfg, unknown, res, new Date(0), new Date(1000)).trace.steps.at(-1)!.outputs).toMatchObject({ price_book_row_matches: true });
+  });
   it("talks to Upstash over REST with the right commands", async () => {
     const sent: any[] = [];
     const fake = (async (url: any, init: any) => {

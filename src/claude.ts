@@ -3,6 +3,7 @@
 
 import type { Config } from "./config.js";
 import { decide, type RequestInput } from "./engine.js";
+import { getPart } from "./lookups.js";
 import { CHECK_SHORT, CHECK_TEXT } from "./reference.js";
 import type { Outcome, Trace, TraceStep } from "./types.js";
 
@@ -123,6 +124,27 @@ function parseJson(text: string): Record<string, unknown> {
   }
 }
 
+// Compares two JSON values without caring about key order.
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a as object).sort();
+  const kb = Object.keys(b as object).sort();
+  if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false;
+  return ka.every((k) => sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
+}
+
+// Did get_part hand the model the same price-book row this server holds for the request's part?
+// true or false when the run looked the part up. null when it never did, so there is nothing to compare.
+// A lookup of a different part number than the request's counts as a mismatch.
+export function priceBookRowMatches(steps: TraceStep[], r: RequestInput): boolean | null {
+  const calls = steps.filter((s) => s.type === "lookup" && s.source?.tool === "get_part");
+  if (calls.length === 0) return null;
+  const call = calls.filter((s) => s.inputs?.["part_number"] === r.part).at(-1);
+  if (!call || call["is_error"] === true) return false;
+  return sameJson(call.outputs ?? {}, getPart(r.part ?? ""));
+}
+
 export interface RunResult {
   trace: Trace;
   verified: boolean;
@@ -178,16 +200,19 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
 
   const expected = decide(r);
   const wording = /\bapproved\b/i.test(`${answer.why} ${answer.next_step}`);
-  const verified =
-    !wording && expected.result === answer.result && expected.goesTo === answer.goes_to && expected.check === answer.deciding_check;
+  const matchesReference = expected.result === answer.result && expected.goesTo === answer.goes_to && expected.check === answer.deciding_check;
+  // A real comparison of the row get_part returned with this server's own copy. Left out of the
+  // trace when the run never looked the part up, so the page shows nothing for it.
+  const rowMatches = priceBookRowMatches(steps, r);
+  const verified = !wording && matchesReference && rowMatches !== false;
   add({
     type: "verify",
     caption: "Checked against the reference calculation",
     source: { kind: "server", name: "reference calculation" },
     reported_by: "server",
     outputs: {
-      price_book_row_matches: verified,
-      matches_reference: verified,
+      ...(rowMatches === null ? {} : { price_book_row_matches: rowMatches }),
+      matches_reference: matchesReference,
       approval_wording_found: wording,
       reference: { result: expected.result, goes_to: expected.goesTo, deciding_check: expected.check },
     },
