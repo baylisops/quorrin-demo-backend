@@ -16,6 +16,7 @@ const token = process.env.TEST_UPSTASH_TOKEN;
 function prefixed(inner: Store, prefix: string): Store {
   return {
     get: (key) => inner.get(prefix + key),
+    getMany: (keys) => inner.getMany(keys.map((key) => prefix + key)),
     set: (key, value, ttl) => inner.set(prefix + key, value, Math.min(ttl ?? 120, 120)),
     incrBy: (key, amount, ttl) => inner.incrBy(prefix + key, amount, Math.min(ttl, 120)),
   };
@@ -32,10 +33,11 @@ describe.skipIf(!url || !token)("against a real Upstash database", () => {
     expect(await store.incrBy("count", 3, 60)).toBe(3);
     expect(await store.incrBy("count", -1, 60)).toBe(2);
     expect(await store.get("count")).toBe("2");
+    expect(await store.getMany(["text", "missing", "count"])).toEqual(["hello", null, "2"]);
   });
 
   it("holds the per-visitor cap when requests arrive at the same instant", async () => {
-    const limits: Limits = { perIpPerHour: 3, perDay: 100, cacheMinutes: 10, monthlyBudgetUsd: 30, worstCaseRunUsd: 0.08 };
+    const limits: Limits = { perIpPerHour: 3, perIpPerDay: 100, perDay: 100, cacheMinutes: 10, monthlyBudgetUsd: 30, worstCaseRunUsd: 0.08 };
     const results = await Promise.all(Array.from({ length: 10 }, () => reserveRun(store, limits, now, "visitor-a")));
     expect(results.filter((r) => r === null)).toHaveLength(3);
     expect(results.filter((r) => r === "rate_limited")).toHaveLength(7);
@@ -43,7 +45,7 @@ describe.skipIf(!url || !token)("against a real Upstash database", () => {
 
   it("lets only as many simultaneous runs through as the budget has room for, then settles to the real cost", async () => {
     const budget = prefixed(store, "budget:");
-    const limits: Limits = { perIpPerHour: 100, perDay: 100, cacheMinutes: 10, monthlyBudgetUsd: 0.2, worstCaseRunUsd: 0.08 };
+    const limits: Limits = { perIpPerHour: 100, perIpPerDay: 100, perDay: 100, cacheMinutes: 10, monthlyBudgetUsd: 0.2, worstCaseRunUsd: 0.08 };
     const results = await Promise.all(Array.from({ length: 10 }, (_, i) => reserveRun(budget, limits, now, `visitor-${i}`)));
     expect(results.filter((r) => r === null)).toHaveLength(2);
     expect(results.filter((r) => r === "budget")).toHaveLength(8);

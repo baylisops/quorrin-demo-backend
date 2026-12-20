@@ -26,7 +26,7 @@ backend, `GET /api/status` and `POST /api/run`, and nothing else.
 | Route | What it does |
 | --- | --- |
 | `POST /api/run` | Body `{"preset":"SPR-101"}`. One of five preset requests only. Returns `{trace, verified, cached}`. |
-| `GET /api/status` | Whether live runs are on, the limits in force, this month's counted spend, and the number and average cost of runs that answered. No secrets. Open to anyone. |
+| `GET /api/status` | Whether live runs are on, the limits in force, this month's counted spend, and the number and average cost of runs that answered. No secrets, and no token needed. A browser only lets the allowed origins read it. |
 | `POST /api/admin/live` | Body `{"on":false}` with the admin token. The off switch. No redeploy needed. |
 | `ALL /api/mcp` | The MCP server: `get_rules`, `get_part`, `get_customer`, `get_agreements`. Read-only. Needs its own token. |
 
@@ -51,8 +51,8 @@ All of these must hold. Each is reported by name in the trace's last step, so a 
 | `lookups_match` | Every lookup this request's answer depends on was made, with the right input, without an error, and returned exactly the server's own copy of that data. The rules and the price-book row are always needed. The customer is needed when the deciding check is 3 or later, the agreements when it is 6 or later. So a run that stops at an export-controlled part after reading the rules and the part is complete. Extra lookups are allowed. |
 | `price_book_row_matches` | The row `get_part` returned for the request's part equals the server's own row. Left out when the run never looked the part up. |
 | `numbers_match` | The model's quantity break, book price, discount, margin and agreement price equal the reference: prices to the cent, discount and margin to two decimals of a percent. When checks 1 to 5 decide, the model must have worked no numbers at all. When two agreements are active (check 6) the rules define no single agreement price, so that one field is not compared, and the numbers may be left out. |
-| `check_answers_agree` | The model's own yes or no on each check it listed does not contradict the result: no earlier check says yes, and the deciding check does not say no. |
-| `approval_wording_found` | Must be false. Looks in the reason and the next step for the word "approved", "I approve" or "we approve", "approval granted", or a sentence that opens by telling the reader to approve. The right answers themselves say things like "the Pricing Director decides whether to approve", so the word "approve" alone is not a fault. |
+| `check_answers_agree` | The model listed every check from 1 up to the deciding one, said no for each check before it and yes for the deciding one. The page draws its check rows from that list, so a run that left one out would be drawn wrong. |
+| `approval_wording_found` | Must be false. Looks in the reason and the next step for exactly these: the word "approved"; "I approve" or "we approve"; "approval granted", "given" or "confirmed"; a sentence that starts with "Approve" or "Please approve"; and "OK", "fine", "safe" or "clear to approve". The right answers themselves say things like "the Pricing Director decides whether to approve", and a Recommend result can say "recommend approval", so the word alone is not a fault. Other ways of wording an approval would get past it. |
 | `price_in_next_step` | Must be false. Looks in the next step for a currency sign or code, a number with two decimals that is not a percentage, or a sum. "30%" passes. |
 | `model_finished_its_answer` | The API reported `stop_reason: "end_turn"`, so the answer was not cut off or refused. |
 
@@ -66,16 +66,18 @@ Each one has a block of tests with the same number in `test/backend.test.ts`, an
 those blocks stop matching.
 
 1. **Live runs are off unless everything they need is set.** `LIVE_ENABLED=true`, the API key, the model, its
-   prices, the MCP address and token, the visitor salt, at least one allowed origin and a durable store. If the
-   store cannot be reached, the server answers 503 and calls nothing.
+   prices, the MCP address and token, the visitor salt, at least one allowed origin and a durable store. A limit
+   set to zero, a negative number or text also keeps them off, so a typing mistake never becomes the default.
+   If the store cannot be reached, the server answers 503 and calls nothing.
 2. **Only the demo page can start a run.** `POST /api/run` needs an `Origin` header that is on the allowed list and
    `content-type: application/json`. Anything else gets 403 or 415 before a counter is touched.
    `GET /api/status` stays open.
 3. **Preset requests only.** The body must be exactly `{"preset": "<one of five IDs>"}`. The request text is built
    on the server, so no visitor text reaches the model.
-4. **A cap per visitor per hour and a cap per day.** The defaults are 12 and 40, both can be changed with
-   environment variables, and `GET /api/status` reports the values in force. Each counter is raised in one step
-   before the model is called, so requests that arrive together cannot all slip under a cap.
+4. **A cap per visitor per hour, a cap per visitor per day, and a cap per day.** The defaults are 12, 20 and 40.
+   All three can be changed with environment variables, and `GET /api/status` reports the values in force. Each
+   counter is raised in one step before the model is called, so requests that arrive together cannot all slip
+   under a cap.
 5. **The same preset inside the cache window replays the stored run.** The default window is 10 minutes. Only a
    verified run is stored, and a stored entry that is damaged is ignored.
 6. **A monthly budget, reserved before the model is called.** The default is $30. A run's worst-case cost is added
@@ -104,7 +106,7 @@ customer data, no account and nothing to steal except the API key and the run bu
 | Risk | What stops or bounds it |
 | --- | --- |
 | Someone runs up the bill | Presets only, both caps, the cache, and the budget reserved before each call (guardrails 3 to 6). In this deployment the API key also sits in its own Console workspace with a monthly spend limit. |
-| Another site or a script uses up the day's runs so real visitors are refused | The `Origin` and content-type check (guardrail 2). This stops other pages and casual scripts. It does not stop someone who forges the header from their own machine: for them the per-visitor cap applies, and the daily cap is the backstop. A determined person with many addresses could still use up a day's runs. They could not pass the budget. |
+| Another site or a script uses up the day's runs so real visitors are refused | The `Origin` and content-type check (guardrail 2). This stops other pages and casual scripts. It does not stop someone who forges the header from their own machine. For them the per-visitor caps apply: with the defaults one address gets 12 runs an hour and 20 a day, so one address cannot use up a day's 40 on its own. Someone with two or more addresses still could. They could not pass the budget. |
 | A visitor fakes their address to dodge the per-visitor cap | The address is read from `x-forwarded-for`, which Vercel overwrites with the connecting address. This holds on Vercel with nothing in front of it. Behind another proxy it would need revisiting. |
 | Prompt injection | No visitor text reaches the model. The request is built from a preset, and the tools return fixed made-up data. |
 | The model gives a wrong or unsafe answer | It is checked by code against the reference before the page shows it (guardrail 11). A failed run is hidden and logged. |
@@ -120,6 +122,10 @@ Known limits:
   another request can be refused that would have fitted. The error is always on the side of refusing.
 - A hidden run is only visible in the host's logs, which name the checks it failed. There is no report of how
   often live runs fail the checks.
+- Requests for the same preset that arrive together, before the first answer has been stored, each call the
+  model. The caps and the budget bound it.
+- `GET /api/status` reads the store once on every call and is not cached, so a crawler hitting it uses store
+  requests.
 
 ## Layout
 
@@ -151,7 +157,7 @@ Known limits:
 | `ALLOWED_ORIGINS` | to go live | Comma-separated origins allowed to start a run, for example `https://mikebaylis.com`. |
 | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `KV_REST_API_URL` and `KV_REST_API_TOKEN` | to go live | The durable store for counters, cache and the off switch. Either pair works. The second pair is what the Upstash integration in the Vercel Marketplace sets. |
 | `ADMIN_TOKEN` | for the off switch | A different long random string. Without it the admin route refuses every request. |
-| `MONTHLY_BUDGET_USD`, `PER_IP_PER_HOUR`, `PER_DAY`, `CACHE_MINUTES`, `MAX_TOKENS`, `INPUT_TOKEN_CEILING`, `MODEL_TIMEOUT_SECONDS` | optional | Defaults: 30, 12, 40, 10, 2000, 30000, 60. |
+| `MONTHLY_BUDGET_USD`, `PER_IP_PER_HOUR`, `PER_IP_PER_DAY`, `PER_DAY`, `CACHE_MINUTES`, `MAX_TOKENS`, `INPUT_TOKEN_CEILING`, `MODEL_TIMEOUT_SECONDS` | optional | Defaults: 30, 12, 20, 40, 10, 2000, 30000, 60. Each must be a number above zero. Anything else keeps live runs off, and the status says `"reason":"bad_setting"`. |
 | `ANTHROPIC_VERSION`, `ANTHROPIC_BETA` | optional | Defaults `2026-10-21` and `mcp-client-2025-11-20`. Both were checked against Anthropic's docs on 2026-12-20. |
 
 Never commit a key or token. `.env*` files are ignored by git.

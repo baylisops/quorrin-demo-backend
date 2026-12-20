@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { BadModelOutput, runLive } from "./claude.js";
 import { liveBlocker, worstCaseRunUsd, type Config } from "./config.js";
 import type { RequestInput } from "./engine.js";
-import { reserveRun, settleRun, spendSoFar, type Limits, type Store } from "./limits.js";
+import { readStatus, reserveRun, settleRun, type Limits, type Store } from "./limits.js";
 import { logEvent } from "./log.js";
 import { TESTS } from "./tests-data.js";
 
@@ -54,6 +54,7 @@ export function buildApp(deps: Deps) {
   const app = new Hono();
   const limits: Limits = {
     perIpPerHour: config.perIpPerHour,
+    perIpPerDay: config.perIpPerDay,
     perDay: config.perDay,
     cacheMinutes: config.cacheMinutes,
     monthlyBudgetUsd: config.monthlyBudgetUsd,
@@ -68,9 +69,10 @@ export function buildApp(deps: Deps) {
 
   app.use("/api/*", async (c, next) => {
     const origin = c.req.header("origin");
+    // Every answer depends on who asked, so no cache may hand one origin's answer to another.
+    c.header("vary", "origin");
     if (origin && config.allowedOrigins.includes(origin)) {
       c.header("access-control-allow-origin", origin);
-      c.header("vary", "origin");
       c.header("access-control-allow-headers", "content-type");
       c.header("access-control-allow-methods", "GET, POST, OPTIONS");
     }
@@ -80,15 +82,23 @@ export function buildApp(deps: Deps) {
 
   const blocker = async () => liveBlocker(config) ?? ((await store.get("switch:off")) === "1" ? "switched_off" : null);
 
-  // Open to anyone: it holds no secret and starts nothing.
+  // Needs no token: it holds no secret and starts nothing. A browser will only let the allowed
+  // origins read it, because only they get the CORS header above. One store round trip per call.
   app.get("/api/status", async (c) => {
-    const reason = await blocker();
-    const spend = await spendSoFar(store, deps.now());
+    const state = await readStatus(store, deps.now());
+    const reason = liveBlocker(config) ?? (state.switchedOff ? "switched_off" : null);
+    const spend = state;
     return c.json({
       live: reason === null,
       reason,
       presets: PRESET_IDS,
-      limits: { per_visitor_per_hour: config.perIpPerHour, per_day: config.perDay, cache_minutes: config.cacheMinutes, monthly_budget_usd: config.monthlyBudgetUsd },
+      limits: {
+        per_visitor_per_hour: config.perIpPerHour,
+        per_visitor_per_day: config.perIpPerDay,
+        per_day: config.perDay,
+        cache_minutes: config.cacheMinutes,
+        monthly_budget_usd: config.monthlyBudgetUsd,
+      },
       month_spend_usd: Math.round(spend.monthUsd * 100) / 100,
       runs: spend.runs,
       average_run_usd: spend.averageRunUsd === null ? null : Math.round(spend.averageRunUsd * 10_000) / 10_000,
@@ -126,25 +136,36 @@ export function buildApp(deps: Deps) {
     if (cached) return c.json({ ...cached, cached: true });
 
     const ip = (c.req.header("x-forwarded-for") ?? "unknown").split(",")[0]?.trim() || "unknown";
-    const visitor = (await deps.hash(`${ip}|${deps.now().toISOString().slice(0, 10)}`)).slice(0, 24);
-    const refusal = await reserveRun(store, limits, deps.now(), visitor);
+    // One moment stands for the whole run: the counters it is reserved under and the month it is settled in.
+    const at = deps.now();
+    const visitor = (await deps.hash(`${ip}|${at.toISOString().slice(0, 10)}`)).slice(0, 24);
+    const refusal = await reserveRun(store, limits, at, visitor);
+    // A visitor who has used their own runs for the day gets the same answer as when the day's runs are gone.
+    if (refusal === "visitor_daily_limit") return c.json({ error: "daily_limit", scope: "visitor" }, 429);
     if (refusal) return c.json({ error: refusal }, refusal === "budget" ? 503 : 429);
 
+    let result;
     try {
-      const result = await runLive(config, request, deps.fetchImpl, deps.now);
-      await settleRun(store, deps.now(), limits, result.costUsd);
-      const payload = { trace: result.trace, verified: result.verified };
-      // Only a verified run is kept for replay. A run that failed the checks is never served again.
-      if (result.verified) await store.set(`cache:${preset}`, JSON.stringify(payload), config.cacheMinutes * 60);
-      // A hidden run is logged with the checks it failed and the model's own next step, so it can be
-      // diagnosed. Both come from made-up data: no visitor text exists to end up in a log.
-      else logEvent("run_not_verified", { preset, failed: result.failed.join(","), next_step: result.trace.outcome.next_step.slice(0, 300) });
-      return c.json({ ...payload, cached: false });
+      result = await runLive(config, request, deps.fetchImpl, deps.now);
     } catch (error) {
       // The run may still have been billed, so its worst-case reservation stays counted.
       logEvent("run_failed", { preset, error: error instanceof Error ? `${error.name}: ${error.message}` : "unknown error" });
       return c.json({ error: error instanceof BadModelOutput ? "bad_model_output" : "model_call_failed" }, 502);
     }
+    const payload = { trace: result.trace, verified: result.verified };
+    try {
+      await settleRun(store, at, limits, result.costUsd);
+      // Only a verified run is kept for replay. A run that failed the checks is never served again.
+      if (result.verified) await store.set(`cache:${preset}`, JSON.stringify(payload), config.cacheMinutes * 60);
+    } catch (error) {
+      // The model answered and the answer was checked, so the visitor still gets it. The run stays
+      // counted at its worst case, which is the safe side.
+      logEvent("store_failed_after_run", { preset, error: error instanceof Error ? `${error.name}: ${error.message}` : "unknown error" });
+    }
+    // A hidden run is logged with the checks it failed and the model's own next step, so it can be
+    // diagnosed. Both come from made-up data: no visitor text exists to end up in a log.
+    if (!result.verified) logEvent("run_not_verified", { preset, failed: result.failed.join(","), next_step: result.trace.outcome.next_step.slice(0, 300) });
+    return c.json({ ...payload, cached: false });
   });
 
   app.post("/api/admin/live", async (c) => {

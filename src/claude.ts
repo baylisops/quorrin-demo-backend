@@ -29,7 +29,7 @@ Steps:
 
 Reply with one JSON object and nothing else:
 {"result":"Recommend" | "Flag" | "Route","goes_to":"<role>","deciding_check":<1-9>,"why":"<one sentence with the numbers or the missing item>","next_step":"<who decides and the reason, in words only>","checks":[{"check":<number>,"applies":<true|false>,"evidence":"<short>"}],"numbers":null | {"quantity_break":"1-99" | "100-499" | "500+","book_price":<number>,"discount":<fraction>,"margin":<fraction>,"agreement_price":<number or null>}}
-List only the checks you ran, in order. "numbers" is null when no price work was done.`;
+"checks" lists every check you ran, in order, from check 1 up to and including the deciding check. The deciding check has "applies": true. Every check before it has "applies": false. Check 9 applies when none of checks 1 to 8 does. "numbers" is null when no price work was done.`;
 
 export function requestText(r: RequestInput): string {
   return [

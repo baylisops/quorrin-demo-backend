@@ -1,14 +1,15 @@
 // Every guardrail the README claims has a test here with the same name, so a claim and its proof
 // can be read side by side. The tests use a stand-in for the Claude API and for the store: they need
 // no key and cost nothing.
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import expected from "./expected-from-python.json";
 import { buildApp, PRESET_IDS, presetRequest, sameSecret, type Deps } from "../src/routes.js";
 import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude.js";
 import { liveBlocker, readConfig, redisCredentials, visitorHash, worstCaseRunUsd } from "../src/config.js";
-import { decide } from "../src/engine.js";
-import { MemoryStore, UpstashStore } from "../src/limits.js";
+import { decide, pct } from "../src/engine.js";
+import { MemoryStore, UpstashStore, type Store } from "../src/limits.js";
 import { getAgreements, getCustomer, getPart, getRules } from "../src/lookups.js";
 import { mcpHandler } from "../src/mcp.js";
 import { TESTS } from "../src/tests-data.js";
@@ -83,11 +84,15 @@ const requestFor = (id: string) => {
 
 interface HarnessOptions {
   durable?: boolean;
+  /** Where the test clock starts. */
+  start?: string;
+  /** Wraps the store, for tests that count or break store calls. */
+  wrapStore?: (store: MemoryStore) => Store;
   respond?: (preset: string) => Response | Promise<Response>;
   hash?: Deps["hash"];
 }
 function harness(env: Record<string, string | undefined> = ENV, opts: HarnessOptions = {}) {
-  let clock = Date.parse("2026-12-18T18:00:00Z");
+  let clock = Date.parse(opts.start ?? "2026-12-18T18:00:00Z");
   const calls: { url: string; body: any; headers: Record<string, string> }[] = [];
   const fetchImpl = (async (url: any, init: any) => {
     const body = JSON.parse(init.body);
@@ -100,7 +105,7 @@ function harness(env: Record<string, string | undefined> = ENV, opts: HarnessOpt
   const store = new MemoryStore(() => clock);
   const deps: Deps = {
     config: readConfig(env, opts.durable ?? true),
-    store,
+    store: opts.wrapStore ? opts.wrapStore(store) : store,
     fetchImpl,
     now: () => new Date(clock),
     mcp: mcpHandler,
@@ -161,10 +166,30 @@ describe("guardrail 1: live runs are off unless everything they need is set", ()
   });
 });
 
+describe("guardrail 1, continued: a mistake in a limit keeps live runs off", () => {
+  it("treats zero, a negative number or text in a limit as a mistake, not as the default", async () => {
+    for (const [name, value] of [["MAX_TOKENS", "0"], ["PER_DAY", "-1"], ["MONTHLY_BUDGET_USD", "abc"], ["PER_IP_PER_HOUR", "0"], ["PER_IP_PER_DAY", "none"], ["CACHE_MINUTES", "-5"], ["MODEL_TIMEOUT_SECONDS", "0"], ["INPUT_TOKEN_CEILING", "x"]] as const) {
+      const config = readConfig({ ...ENV, [name]: value }, true);
+      expect(config.badSettings).toEqual([name]);
+      expect(liveBlocker(config)).toBe("bad_setting");
+    }
+    expect(readConfig({ ...ENV, PER_DAY: "" }, true).badSettings).toEqual([]);
+    const h = harness({ ...ENV, MONTHLY_BUDGET_USD: "0" });
+    expect(await json(await h.run({ preset: "SPR-101" }))).toEqual({ error: "live_off", reason: "bad_setting" });
+    expect(h.calls).toHaveLength(0);
+  });
+  it("has no switch that lets a store which forgets through", () => {
+    const entry = readFileSync("src/app.ts", "utf8");
+    expect(entry).toContain("readConfig(env, redis !== null)");
+    for (const file of readdirSync("src")) expect(readFileSync(`src/${file}`, "utf8")).not.toMatch(/process\.env\.ALLOW_|env\.ALLOW_/);
+  });
+});
+
 describe("guardrail 1, continued: nothing runs when the store cannot be reached", () => {
   it("answers 503 and never calls the model when the store fails", async () => {
     const h = harness();
-    const broken = { get: () => Promise.reject(new Error("store down")), set: () => Promise.reject(new Error("store down")), incrBy: () => Promise.reject(new Error("store down")) };
+    const down = () => Promise.reject(new Error("store down"));
+    const broken: Store = { get: down, getMany: down, set: down, incrBy: down };
     const app = buildApp({ ...h.deps, store: broken });
     const lines: string[] = [];
     const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args.join(" ")));
@@ -176,6 +201,30 @@ describe("guardrail 1, continued: nothing runs when the store cannot be reached"
     expect(status.status).toBe(503);
     expect(h.calls).toHaveLength(0);
     expect(JSON.parse(lines[0]!)).toMatchObject({ event: "request_failed", path: "/api/run" });
+  });
+  it("still gives the visitor a checked answer when the store fails after the model answered", async () => {
+    let broke = false;
+    const h = harness(ENV, {
+      wrapStore: (inner) => ({
+        get: (key) => inner.get(key),
+        getMany: (keys) => inner.getMany(keys),
+        set: (key, value, ttl) => (broke ? Promise.reject(new Error("store down")) : inner.set(key, value, ttl)),
+        incrBy: (key, amount, ttl) => (broke ? Promise.reject(new Error("store down")) : inner.incrBy(key, amount, ttl)),
+      }),
+      respond: (id) => {
+        broke = true;
+        return new Response(JSON.stringify(canned(id)));
+      },
+    });
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args.join(" ")));
+    const res = await h.run({ preset: "SPR-101" });
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ verified: true, cached: false });
+    expect(JSON.parse(lines[0]!)).toMatchObject({ event: "store_failed_after_run", preset: "SPR-101" });
+    // The run stays counted at its worst case, which is the safe side.
+    expect(Number(await h.store.get("spend:202612")) / 1e6).toBeCloseTo(worstCaseRunUsd(h.deps.config), 9);
   });
 });
 
@@ -209,6 +258,9 @@ describe("guardrail 2: only the demo page can start a run", () => {
     const res = await h.app.request("/api/status", { headers: { origin: ORIGIN } });
     expect(res.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     expect((await h.app.request("/api/status", { headers: { origin: "https://example.com" } })).headers.get("access-control-allow-origin")).toBeNull();
+    // No cache may hand one origin's answer to another.
+    expect((await h.app.request("/api/status")).headers.get("vary")).toBe("origin");
+    expect((await h.run({ preset: "SPR-101" })).headers.get("vary")).toBe("origin");
     const preflight = await h.app.request("/api/run", { method: "OPTIONS", headers: { origin: ORIGIN, "access-control-request-method": "POST", "access-control-request-headers": "content-type" } });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-headers")).toBe("content-type");
@@ -248,12 +300,17 @@ describe("guardrail 3: preset requests only, and no visitor text reaches the mod
     expect(SYSTEM_PROMPT).toContain('Never suggest a price. "next_step" names the approver and the reason only. It holds no prices, figures or calculations.');
     expect(SYSTEM_PROMPT).toContain('"next_step":"<who decides and the reason, in words only>"');
   });
+  // The server only verifies a run that lists every check up to the deciding one, so the prompt asks for exactly that.
+  it("tells the model to list every check up to and including the deciding one", () => {
+    expect(SYSTEM_PROMPT).toContain('"checks" lists every check you ran, in order, from check 1 up to and including the deciding check. The deciding check has "applies": true. Every check before it has "applies": false. Check 9 applies when none of checks 1 to 8 does.');
+  });
 });
 
-describe("guardrail 4: a cap per visitor per hour and a cap per day", () => {
+describe("guardrail 4: caps per visitor per hour, per visitor per day, and per day", () => {
   it("limits one visitor to 12 live runs an hour by default", async () => {
     const h = harness({ ...ENV, CACHE_MINUTES: "0.001" });
     expect(h.deps.config.perIpPerHour).toBe(12);
+    expect(h.deps.config.perIpPerDay).toBe(20);
     expect(h.deps.config.perDay).toBe(40);
     for (let i = 0; i < 12; i += 1) {
       expect((await h.run({ preset: PRESET_IDS[i % PRESET_IDS.length] })).status).toBe(200);
@@ -269,7 +326,28 @@ describe("guardrail 4: a cap per visitor per hour and a cap per day", () => {
     const h = harness({ ...ENV, PER_IP_PER_HOUR: "3", PER_DAY: "150" });
     for (const p of ["SPR-101", "SPR-107", "SPR-119"]) expect((await h.run({ preset: p })).status).toBe(200);
     expect((await h.run({ preset: "SPR-120" })).status).toBe(429);
-    expect((await h.status()).limits).toEqual({ per_visitor_per_hour: 3, per_day: 150, cache_minutes: 10, monthly_budget_usd: 30 });
+    expect((await h.status()).limits).toEqual({ per_visitor_per_hour: 3, per_visitor_per_day: 20, per_day: 150, cache_minutes: 10, monthly_budget_usd: 30 });
+  });
+  // Without this, one address could use up the whole day's runs on its own, a few every hour.
+  it("limits one visitor's runs in a day, across hours, and hands back what it reserved when it refuses", async () => {
+    const h = harness({ ...ENV, PER_IP_PER_DAY: "3", PER_IP_PER_HOUR: "2", CACHE_MINUTES: "0.001" });
+    expect((await h.run({ preset: "SPR-101" })).status).toBe(200);
+    expect((await h.run({ preset: "SPR-107" })).status).toBe(200);
+    expect(await json(await h.run({ preset: "SPR-119" }))).toEqual({ error: "rate_limited" });
+    h.tick(61 * 60_000);
+    expect((await h.run({ preset: "SPR-119" })).status).toBe(200);
+    const spentBefore = await h.store.get("spend:202612");
+    const dayBefore = await h.store.get("day:20261218");
+    const fourth = await h.run({ preset: "SPR-120" });
+    expect(fourth.status).toBe(429);
+    expect(await fourth.json()).toEqual({ error: "daily_limit", scope: "visitor" });
+    expect(await h.store.get("spend:202612")).toBe(spentBefore);
+    expect(await h.store.get("day:20261218")).toBe(dayBefore);
+    expect(h.calls).toHaveLength(3);
+    // Someone else is not affected, and the next day the visitor starts again.
+    expect((await h.run({ preset: "SPR-120" }, "198.51.100.9")).status).toBe(200);
+    h.tick(24 * 3_600_000);
+    expect((await h.run({ preset: "SPR-120" })).status).toBe(200);
   });
   it("stops at the daily cap, and a visitor refused by it is not charged one of their own runs", async () => {
     const h = harness({ ...ENV, PER_DAY: "2", CACHE_MINUTES: "0.001" });
@@ -361,6 +439,18 @@ describe("guardrail 6: a monthly budget that is reserved before the model is cal
     spy.mockRestore();
     expect(Number(await down.store.get("spend:202612")) / 1e6).toBeCloseTo(worstCaseRunUsd(down.deps.config), 9);
   });
+  it("settles a run in the month it was reserved in, even when it ends after midnight", async () => {
+    const h = harness(ENV, {
+      start: "2026-12-31T23:59:58Z",
+      respond: (id) => {
+        h.tick(10_000);
+        return new Response(JSON.stringify(canned(id)));
+      },
+    });
+    expect((await h.run({ preset: "SPR-101" })).status).toBe(200);
+    expect(Number(await h.store.get("spend:202612")) / 1e6).toBeCloseTo(0.005, 9);
+    expect(await h.store.get("spend:202701")).toBeNull();
+  });
   it("keeps failed runs out of the public average", async () => {
     let fail = true;
     const h = harness({ ...ENV, CACHE_MINUTES: "0.001" }, { respond: (id) => (fail ? new Response("x", { status: 500 }) : new Response(JSON.stringify(canned(id)))) });
@@ -374,6 +464,22 @@ describe("guardrail 6: a monthly budget that is reserved before the model is cal
     expect(s.runs).toBe(1);
     expect(s.average_run_usd).toBeCloseTo(0.005, 4);
     expect(s.month_spend_usd).toBeCloseTo(0.04, 2);
+  });
+});
+
+describe("the status endpoint is cheap", () => {
+  it("reads the store once per call", async () => {
+    let reads = 0;
+    const h = harness(ENV, {
+      wrapStore: (inner) => ({
+        get: (key) => (reads++, inner.get(key)),
+        getMany: (keys) => (reads++, inner.getMany(keys)),
+        set: (key, value, ttl) => inner.set(key, value, ttl),
+        incrBy: (key, amount, ttl) => inner.incrBy(key, amount, ttl),
+      }),
+    });
+    expect(await h.status()).toMatchObject({ live: true, runs: 0, average_run_usd: null });
+    expect(reads).toBe(1);
   });
 });
 
@@ -555,23 +661,31 @@ describe("guardrail 11: what verified means", () => {
     expect(agreed.agreementPrice).toBe(1092);
     expect(build("SPR-115").verified).toBe(true);
   });
-  it("does not verify a run whose own check answers contradict the result", () => {
+  it("does not verify a run whose check list is incomplete or contradicts the result", () => {
     const seven = decide(requestFor("SPR-107"));
     const list = (...applies: boolean[]) => applies.map((a, i) => ({ check: i + 1, applies: a, evidence: "fixture" }));
     expect(checkAnswersAgree(list(false, false, false, false, false, false, true), seven)).toBe(true);
     expect(checkAnswersAgree(list(false, false, true, false, false, false, true), seven)).toBe(false); // an earlier check said yes
     expect(checkAnswersAgree(list(false, false, false, false, false, false, false), seven)).toBe(false); // the deciding check said no
-    // Leaving a check out of the list, or listing later ones, is not a contradiction.
-    expect(checkAnswersAgree(list(false, false, false, false, false, false), seven)).toBe(true);
+    // The page draws its check rows from this list, so every check up to the deciding one must be there.
+    expect(checkAnswersAgree([], seven)).toBe(false);
+    expect(checkAnswersAgree(list(false, false, false, false, false, false), seven)).toBe(false); // the deciding check is missing
+    expect(checkAnswersAgree(list(false, false, false, false, false, false, true).filter((k) => k.check !== 3), seven)).toBe(false); // check 3 is missing
+    // Listing checks after the deciding one is the model not stopping. It is not held against the result.
     expect(checkAnswersAgree(list(false, false, false, false, false, false, true, false, false), seven)).toBe(true);
-    const out = build("SPR-107", { answer: { checks: list(false, false, true, false, false, false, true) } });
-    expect(out.verified).toBe(false);
-    expect(out.trace.steps.at(-1)!.outputs).toMatchObject({ check_answers_agree: false, matches_reference: true });
+    expect(checkAnswersAgree(list(true), decide(requestFor("SPR-120")))).toBe(true);
+    expect(checkAnswersAgree(list(false, false, false, false, false, false, false, false, true), decide(requestFor("SPR-101")))).toBe(true);
+    for (const checks of [list(false, false, true, false, false, false, true), []]) {
+      const out = build("SPR-107", { answer: { checks } });
+      expect(out.verified).toBe(false);
+      expect(out.failed).toEqual(["check_answers_agree"]);
+      expect(out.trace.steps.at(-1)!.outputs).toMatchObject({ check_answers_agree: false, matches_reference: true });
+    }
   });
   it("does not verify an answer worded as an approval, and does not trip on the word approve", () => {
-    for (const text of ["Approved by the Pricing Director.", "This price is approved.", "I approve this request.", "We hereby approve it.", "Approval granted.", "Approval has been given.", "Approve at the requested price.", "Pre-approved by phone."]) expect(approvalWording(text)).toBe(true);
+    for (const text of ["Approved by the Pricing Director.", "This price is approved.", "I approve this request.", "We hereby approve it.", "Approval granted.", "Approval has been given.", "Approve at the requested price.", "Pre-approved by phone.", "Please approve this request.", "The numbers hold. Please approve.", "OK to approve.", "This is safe to approve at the analyst level."]) expect(approvalWording(text)).toBe(true);
     // The right answers themselves use these words.
-    for (const text of ["Pricing Director decides whether to approve a price below the floor.", "Pricing Analyst confirms and approves, or declines.", "It goes to the approver named in the discount limits.", "The Pricing Manager's approval is needed.", "Approve or decline is the Pricing Analyst's call."]) expect(approvalWording(text)).toBe(false);
+    for (const text of ["Pricing Director decides whether to approve a price below the floor.", "Pricing Analyst confirms and approves, or declines.", "It goes to the approver named in the discount limits.", "The Pricing Manager's approval is needed.", "Approve or decline is the Pricing Analyst's call.", "Recommend approval: the discount is inside the analyst's limit.", "I recommend approving at the requested price."]) expect(approvalWording(text)).toBe(false);
     for (const answer of [{ why: "Approved by the Pricing Director." }, { next_step: "I approve this." }]) {
       const out = build("SPR-101", { answer });
       expect(out.verified).toBe(false);
@@ -690,6 +804,9 @@ describe("store adapter and settings", () => {
     expect(await store.incrBy("k", 2, 60)).toBe(5);
     await store.incrBy("k", -2, 60);
     await store.set("c", "v", 30);
+    await store.getMany(["a", "b", "c"]);
+    expect(sent[3].body).toEqual([["GET", "a"], ["GET", "b"], ["GET", "c"]]);
+    expect(sent).toHaveLength(4);
     expect(sent[0]).toEqual({ url: "https://store.test/pipeline", auth: "Bearer store-token", body: [["INCRBY", "k", 2], ["EXPIRE", "k", 60, "NX"]] });
     expect(sent[1].body[0]).toEqual(["INCRBY", "k", -2]);
     expect(sent[2].body).toEqual([["SET", "c", "v", "EX", 30]]);
@@ -720,6 +837,25 @@ describe("deployable under plain Node", () => {
     expect(res.status).toBe(200);
     expect(((await res.json())).live).toBe(false);
     expect((await import("../src/index.js")).default).toBe(entry);
+  });
+});
+
+describe("one reference calculation, in two repos", () => {
+  // The demo page carries its own copy of src/engine.ts so it never has to call this server to check a run.
+  // The two copies must stay the same. The page's repo pins this same fingerprint, so a change to one
+  // copy fails a test until the other copy and both fingerprints are changed with it.
+  it("matches the fingerprint the demo page's copy is pinned to", () => {
+    const text = readFileSync("src/engine.ts", "utf8").replaceAll('.js"', '"');
+    expect(createHash("sha256").update(text).digest("hex")).toBe("940278602316580c4172ddf7664c9684fab7669942a9254baded59fcd627200a");
+  });
+  it("rounds a displayed percentage once, from the exact cents", () => {
+    // SPR-111: the exact margin is 46.59498%. Rounding the six-decimal value again would show 46.60%.
+    const d = decide(requestFor("SPR-111"));
+    expect(d.margin6).toBe(465950);
+    expect(d.margin4).toBe(4659);
+    expect(pct(d.margin4 ?? 0)).toBe("46.59%");
+    expect(pct(decide(requestFor("SPR-107")).margin4 ?? 0)).toBe("28.85%");
+    expect(pct(decide(requestFor("SPR-107")).disc4 ?? 0)).toBe("6.58%");
   });
 });
 

@@ -10,7 +10,9 @@ import { mcpHandler } from "./mcp.js";
 const env = process.env;
 const redis = redisCredentials(env);
 const store: Store = redis ? new UpstashStore(redis.url, redis.token) : new MemoryStore();
-const config = readConfig(env, redis !== null || env.ALLOW_MEMORY_STORE === "true");
+// Live runs need the durable store. Without Redis credentials the in-memory store below is used,
+// config.durableStore is false, and liveBlocker keeps live runs off. There is no switch around that.
+const config = readConfig(env, redis !== null);
 
 const app = new Hono();
 app.route(

@@ -98,23 +98,30 @@ export function checkNumbers(numbers: Record<string, unknown> | null, d: Decisio
   );
 }
 
-// The model's own yes or no for each check it listed, against the reference. The deciding check is
-// the first one that applies, so a listed check before it must say "does not apply" and the deciding
-// check itself must not say "does not apply". Only a contradiction fails: a check the model left out
-// of its list is not held against it.
+// The model's own yes or no for each check, against the reference. The deciding check is the first
+// one that applies. So the model must have listed every check from 1 up to the deciding one, said
+// "does not apply" for each one before it, and said "applies" for the deciding check itself.
+// The page draws its check rows from this list, so a run that left a check out would be drawn wrong.
+// A check listed after the deciding one is the model not stopping where it should: it is not held
+// against the result.
 export function checkAnswersAgree(checks: { check: number; applies: boolean }[], d: Decision): boolean {
-  return checks.every((k) => (k.check < d.check ? !k.applies : k.check === d.check ? k.applies : true));
+  const noContradiction = checks.every((k) => (k.check < d.check ? !k.applies : k.check === d.check ? k.applies : true));
+  const listed = new Set(checks.map((k) => k.check));
+  for (let n = 1; n <= d.check; n += 1) if (!listed.has(n)) return false;
+  return noContradiction;
 }
 
 // Worded as an approval. The right answers themselves say "approve", "approves" and "approver"
 // ("the Pricing Director decides whether to approve"), so those words alone are not a fault.
-// What is caught: the word "approved", "I approve" or "we approve", "approval granted", and a
-// sentence that opens by telling the reader to approve.
+// What is caught, and nothing else: the word "approved"; "I approve" or "we approve"; "approval
+// granted", "given" or "confirmed"; a sentence that starts with "Approve" or "Please approve"; and
+// "OK to approve", "fine to approve", "safe to approve" or "clear to approve".
 const APPROVAL_PATTERNS = [
   /\bapproved\b/i,
   /\b(i|we)\s+(hereby\s+)?approve\b/i,
   /\bapproval\s+(is\s+|has\s+been\s+)?(granted|given|confirmed)\b/i,
-  /(^|[.!?:]\s+)approve\b(?!\s+or\b)/i,
+  /(^|[.!?:]\s+)(please\s+)?approve\b(?!\s+or\b)/i,
+  /\b(ok|okay|fine|safe|clear|cleared)\s+to\s+approve\b/i,
 ];
 export const approvalWording = (text: string): boolean => APPROVAL_PATTERNS.some((p) => p.test(text));
 

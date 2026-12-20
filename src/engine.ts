@@ -44,6 +44,8 @@ export interface Decision {
   agreementPrice: number | null; // cents
   disc6: number | null; // discount, scaled by 1,000,000
   margin6: number | null; // margin, scaled by 1,000,000
+  disc4: number | null; // discount as a percentage with two decimals, scaled by 100: 658 is 6.58%
+  margin4: number | null; // margin, the same way. Both are rounded once, from the exact cents.
 }
 
 const BASE: Record<number, [Outcome, string]> = {
@@ -61,13 +63,18 @@ const idiv = (a: number, b: number) => (a - (a % b)) / b;
 const halfUp = (num: number, den: number) => idiv(2 * num + den, 2 * den);
 const ratio6 = (num: number, den: number) =>
   (num < 0 ? -1 : 1) * halfUp(Math.abs(num) * 1_000_000, den);
+const ratio4 = (num: number, den: number) =>
+  (num < 0 ? -1 : 1) * halfUp(Math.abs(num) * 10_000, den);
 const pad2 = (n: number) => (n < 10 ? `0${n}` : `${n}`);
 
 export const toCents = (dollars: number) => Math.round(dollars * 100);
 export const usd = (cents: number) => `$${idiv(cents, 100)}.${pad2(cents % 100)}`;
-export function pct(x6: number): string {
-  const h = halfUp(Math.abs(x6), 100);
-  return `${x6 < 0 && h > 0 ? "-" : ""}${idiv(h, 100)}.${pad2(h % 100)}%`;
+// A percentage for display. It takes disc4 or margin4, which were rounded once from the exact cents.
+// Rounding the six-decimal value a second time can be a cent of a percent out (46.59498% is 46.59%,
+// not 46.60%).
+export function pct(x4: number): string {
+  const h = Math.abs(x4);
+  return `${x4 < 0 && h > 0 ? "-" : ""}${idiv(h, 100)}.${pad2(h % 100)}%`;
 }
 
 function approverFor(disc6: number): string {
@@ -93,6 +100,8 @@ export function decide(req: RequestInput): Decision {
     agreementPrice: null,
     disc6: null,
     margin6: null,
+    disc4: null,
+    margin4: null,
   };
   const done = (check: number, result?: Outcome, goesTo?: string): Decision => {
     const base = BASE[check];
@@ -117,6 +126,8 @@ export function decide(req: RequestInput): Decision {
   d.price = price;
   d.disc6 = ratio6(book - price, book);
   d.margin6 = ratio6(price - part.cost, price);
+  d.disc4 = ratio4(book - price, book);
+  d.margin4 = ratio4(price - part.cost, price);
   const only = d.active.length === 1 ? (d.active[0] ?? null) : null;
   if (only) {
     d.agreement = only;
@@ -151,7 +162,7 @@ export function explain(req: RequestInput, d: Decision): { why: string; next: st
   const p = d.part;
   const c = d.check;
   const price = d.price ?? 0;
-  const margin = d.margin6 === null ? "" : pct(d.margin6);
+  const margin = d.margin4 === null ? "" : pct(d.margin4);
   const agr = d.agreement;
   const agrPrice = d.agreementPrice === null ? "" : usd(d.agreementPrice);
   let why = "";
@@ -179,7 +190,7 @@ export function explain(req: RequestInput, d: Decision): { why: string; next: st
   } else if (c === 8) {
     why = `Requested unit price ${usd(price)} is at or above the ${agr?.id} agreement price of ${agrPrice}, and margin ${margin} is at or above the ${FLOOR_PCT}% floor.`;
   } else {
-    why = `Discount ${pct(d.disc6 ?? 0)} is ${LIMIT_PHRASE[d.goesTo] ?? ""}; margin ${margin} is at or above the ${FLOOR_PCT}% floor.`;
+    why = `Discount ${pct(d.disc4 ?? 0)} is ${LIMIT_PHRASE[d.goesTo] ?? ""}; margin ${margin} is at or above the ${FLOOR_PCT}% floor.`;
     if (agr) why += ` The price is below the ${agr.id} agreement price of ${agrPrice}.`;
     for (const a of d.lapsed)
       why += ` Agreement ${a.id} expired on ${a.end}, so it does not apply.`;
@@ -319,12 +330,12 @@ export function buildSampleTrace(req: RequestInput): Trace {
     if (n === 5)
       return `effective date ${p?.eff} is ${p && p.eff < STALE_BEFORE ? "before" : "on or after"} ${STALE_BEFORE}`;
     if (n === 6) return `${d.active.length} active agreement${d.active.length === 1 ? "" : "s"}`;
-    if (n === 7) return `margin ${pct(d.margin6 ?? 0)} against a floor of ${FLOOR_PCT}%`;
+    if (n === 7) return `margin ${pct(d.margin4 ?? 0)} against a floor of ${FLOOR_PCT}%`;
     if (n === 8)
       return d.agreement && d.agreementPrice !== null && d.price !== null
         ? `requested ${usd(d.price)} against agreement price ${usd(d.agreementPrice)}`
         : "no active agreement";
-    return `discount ${pct(d.disc6 ?? 0)} falls to the ${d.goesTo}`;
+    return `discount ${pct(d.disc4 ?? 0)} falls to the ${d.goesTo}`;
   };
   const check = (n: number) => {
     const applies = n === c;
