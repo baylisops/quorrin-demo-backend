@@ -102,10 +102,10 @@ export function checkNumbers(numbers: Record<string, unknown> | null, d: Decisio
 // one that applies. So the model must have listed every check from 1 up to the deciding one, said
 // "does not apply" for each one before it, and said "applies" for the deciding check itself.
 // The page draws its check rows from this list, so a run that left a check out would be drawn wrong.
-// A check listed after the deciding one is the model not stopping where it should: it is not held
-// against the result.
+// A check listed after the deciding one is the model not stopping where it should. That alone is not
+// held against the result, but such a check must say "does not apply": two checks cannot both decide.
 export function checkAnswersAgree(checks: { check: number; applies: boolean }[], d: Decision): boolean {
-  const noContradiction = checks.every((k) => (k.check < d.check ? !k.applies : k.check === d.check ? k.applies : true));
+  const noContradiction = checks.every((k) => (k.check === d.check ? k.applies : !k.applies));
   const listed = new Set(checks.map((k) => k.check));
   for (let n = 1; n <= d.check; n += 1) if (!listed.has(n)) return false;
   return noContradiction;

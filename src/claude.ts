@@ -189,8 +189,11 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
     trace_version: "1.1",
     run: {
       run_id: `${r.id}_live_${startedAt.toISOString()}`,
+      // The trace format names the job by the skill. A live run does not load the skill file: its
+      // instructions are SYSTEM_PROMPT above, written from the same rules. "instructions" says so.
       skill: "reviewing-special-price-requests",
       skill_version: "live-1",
+      instructions: "A short system prompt in src/claude.ts, written from the skill's rules. Not the skill file.",
       run_number: null,
       surface: "Claude API with the MCP connector",
       model: res.model ?? c.model,

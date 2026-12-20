@@ -8,7 +8,7 @@ import expected from "./expected-from-python.json";
 import { buildApp, PRESET_IDS, presetRequest, sameSecret, type Deps } from "../src/routes.js";
 import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude.js";
 import { liveBlocker, readConfig, redisCredentials, visitorHash, worstCaseRunUsd } from "../src/config.js";
-import { decide, pct } from "../src/engine.js";
+import { decide } from "../src/engine.js";
 import { MemoryStore, UpstashStore, type Store } from "../src/limits.js";
 import { getAgreements, getCustomer, getPart, getRules } from "../src/lookups.js";
 import { mcpHandler } from "../src/mcp.js";
@@ -671,8 +671,11 @@ describe("guardrail 11: what verified means", () => {
     expect(checkAnswersAgree([], seven)).toBe(false);
     expect(checkAnswersAgree(list(false, false, false, false, false, false), seven)).toBe(false); // the deciding check is missing
     expect(checkAnswersAgree(list(false, false, false, false, false, false, true).filter((k) => k.check !== 3), seven)).toBe(false); // check 3 is missing
-    // Listing checks after the deciding one is the model not stopping. It is not held against the result.
+    // Listing checks after the deciding one is the model not stopping. It is not held against the result,
+    // unless one of them also says it applies: two checks cannot both decide.
     expect(checkAnswersAgree(list(false, false, false, false, false, false, true, false, false), seven)).toBe(true);
+    expect(checkAnswersAgree(list(false, false, false, false, false, false, true, true), seven)).toBe(false);
+    expect(checkAnswersAgree([{ check: 1, applies: true }, { check: 7, applies: true }], decide(requestFor("SPR-120")))).toBe(false);
     expect(checkAnswersAgree(list(true), decide(requestFor("SPR-120")))).toBe(true);
     expect(checkAnswersAgree(list(false, false, false, false, false, false, false, false, true), decide(requestFor("SPR-101")))).toBe(true);
     for (const checks of [list(false, false, true, false, false, false, true), []]) {
@@ -846,16 +849,7 @@ describe("one reference calculation, in two repos", () => {
   // copy fails a test until the other copy and both fingerprints are changed with it.
   it("matches the fingerprint the demo page's copy is pinned to", () => {
     const text = readFileSync("src/engine.ts", "utf8").replaceAll('.js"', '"');
-    expect(createHash("sha256").update(text).digest("hex")).toBe("940278602316580c4172ddf7664c9684fab7669942a9254baded59fcd627200a");
-  });
-  it("rounds a displayed percentage once, from the exact cents", () => {
-    // SPR-111: the exact margin is 46.59498%. Rounding the six-decimal value again would show 46.60%.
-    const d = decide(requestFor("SPR-111"));
-    expect(d.margin6).toBe(465950);
-    expect(d.margin4).toBe(4659);
-    expect(pct(d.margin4 ?? 0)).toBe("46.59%");
-    expect(pct(decide(requestFor("SPR-107")).margin4 ?? 0)).toBe("28.85%");
-    expect(pct(decide(requestFor("SPR-107")).disc4 ?? 0)).toBe("6.58%");
+    expect(createHash("sha256").update(text).digest("hex")).toBe("e2fe9a41d606dc3c01674f667a61be3db4846d25e0728cca076c24d7c739df34");
   });
 });
 

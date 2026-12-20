@@ -35,7 +35,9 @@ A live run works like this:
 1. The server turns the preset into request text. The visitor supplies no text at all.
 2. It reserves the run against the limits and the monthly budget. If any of them refuses, the model is not called.
 3. It calls the Claude Messages API with the MCP connector pointed at `/api/mcp`, so the model looks up the
-   rules, the part, the customer and the agreements through four read-only tools.
+   rules, the part, the customer and the agreements through four read-only tools. The model's instructions are
+   the short system prompt in `src/claude.ts`, written from the same rules as the skill. A live run does not
+   load the skill file, and the trace says so in `run.instructions`.
 4. It builds a trace from the API's own `mcp_tool_use` and `mcp_tool_result` blocks. The lookup steps on the page
    are what the API reported, not the model's account of what it did.
 5. Plain code in `src/verify.ts` checks the run. A run that fails any check comes back with `verified: false`.
@@ -51,7 +53,7 @@ All of these must hold. Each is reported by name in the trace's last step, so a 
 | `lookups_match` | Every lookup this request's answer depends on was made, with the right input, without an error, and returned exactly the server's own copy of that data. The rules and the price-book row are always needed. The customer is needed when the deciding check is 3 or later, the agreements when it is 6 or later. So a run that stops at an export-controlled part after reading the rules and the part is complete. Extra lookups are allowed. |
 | `price_book_row_matches` | The row `get_part` returned for the request's part equals the server's own row. Left out when the run never looked the part up. |
 | `numbers_match` | The model's quantity break, book price, discount, margin and agreement price equal the reference: prices to the cent, discount and margin to two decimals of a percent. When checks 1 to 5 decide, the model must have worked no numbers at all. When two agreements are active (check 6) the rules define no single agreement price, so that one field is not compared, and the numbers may be left out. |
-| `check_answers_agree` | The model listed every check from 1 up to the deciding one, said no for each check before it and yes for the deciding one. The page draws its check rows from that list, so a run that left one out would be drawn wrong. |
+| `check_answers_agree` | The model listed every check from 1 up to the deciding one, said no for each check before it and yes for the deciding one, and said yes for no other check. The page draws its check rows from that list, so a run that left one out, or marked two as deciding, would be drawn wrong. |
 | `approval_wording_found` | Must be false. Looks in the reason and the next step for exactly these: the word "approved"; "I approve" or "we approve"; "approval granted", "given" or "confirmed"; a sentence that starts with "Approve" or "Please approve"; and "OK", "fine", "safe" or "clear to approve". The right answers themselves say things like "the Pricing Director decides whether to approve", and a Recommend result can say "recommend approval", so the word alone is not a fault. Other ways of wording an approval would get past it. |
 | `price_in_next_step` | Must be false. Looks in the next step for a currency sign or code, a number with two decimals that is not a percentage, or a sum. "30%" passes. |
 | `model_finished_its_answer` | The API reported `stop_reason: "end_turn"`, so the answer was not cut off or refused. |
@@ -81,9 +83,9 @@ those blocks stop matching.
 5. **The same preset inside the cache window replays the stored run.** The default window is 10 minutes. Only a
    verified run is stored, and a stored entry that is damaged is ignored.
 6. **A monthly budget, reserved before the model is called.** The default is $30. A run's worst-case cost is added
-   to the month's spend before the call and swapped for the real cost afterwards. If the call fails, the worst case
-   stays counted, because the call may still have been billed. Failed runs are not part of the average cost that
-   `GET /api/status` reports.
+   to the month's spend before the call and swapped for the real cost afterwards. If the call fails, or the model
+   answers in a form that can't be read, the worst case stays counted. That is the cautious side: a failed call
+   may still have been billed. Failed runs are not part of the average cost that `GET /api/status` reports.
 7. **A model call that has not answered in 60 seconds is abandoned** and counted as a worst-case run.
 8. **An off switch that needs no redeploy.** `POST /api/admin/live` with the admin token. Tokens are compared in
    constant time.
@@ -125,7 +127,11 @@ Known limits:
 - Requests for the same preset that arrive together, before the first answer has been stored, each call the
   model. The caps and the budget bound it.
 - `GET /api/status` reads the store once on every call and is not cached, so a crawler hitting it uses store
-  requests.
+  requests. So does a `POST /api/run` with a forged allowed origin: it reads the off switch and the cache before
+  any cap, and a replay from the cache is served without touching the caps. If the store's quota ran out, both
+  routes would answer 503 and nothing would run.
+- The reason the model writes is checked for approval wording only. Its numbers are checked where the model
+  reports them as numbers, not where it repeats them in that sentence.
 
 ## Layout
 
