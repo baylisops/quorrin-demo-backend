@@ -1,0 +1,260 @@
+[
+{
+"id": "SPR-101",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-102",
+"check": 8,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-103",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-104",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-105",
+"check": 7,
+"result": "Route",
+"goes_to": "Vice President"
+},
+{
+"id": "SPR-106",
+"check": 9,
+"result": "Route",
+"goes_to": "Vice President"
+},
+{
+"id": "SPR-107",
+"check": 7,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-108",
+"check": 7,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-109",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-110",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-111",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-112",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-113",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-114",
+"check": 7,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-115",
+"check": 8,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-116",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-117",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-118",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-119",
+"check": 6,
+"result": "Flag",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-120",
+"check": 1,
+"result": "Route",
+"goes_to": "Trade Compliance"
+},
+{
+"id": "SPR-121",
+"check": 1,
+"result": "Route",
+"goes_to": "Trade Compliance"
+},
+{
+"id": "SPR-122",
+"check": 5,
+"result": "Flag",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-123",
+"check": 4,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "SPR-124",
+"check": 2,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "SPR-125",
+"check": 3,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "SPR-201",
+"check": 7,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-202",
+"check": 1,
+"result": "Route",
+"goes_to": "Trade Compliance"
+},
+{
+"id": "SPR-203",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Director"
+},
+{
+"id": "SPR-204",
+"check": 2,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "SPR-205",
+"check": 4,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "SPR-206",
+"check": 5,
+"result": "Flag",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "SPR-207",
+"check": 9,
+"result": "Route",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "SPR-208",
+"check": 8,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "EML-301",
+"check": 8,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "EML-302",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "EML-303",
+"check": 9,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "EML-304",
+"check": 8,
+"result": "Recommend",
+"goes_to": "Pricing Analyst"
+},
+{
+"id": "EML-305",
+"check": 6,
+"result": "Flag",
+"goes_to": "Pricing Manager"
+},
+{
+"id": "EML-306",
+"check": 2,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "EML-307",
+"check": 4,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "EML-308",
+"check": 4,
+"result": "Flag",
+"goes_to": "Requester"
+},
+{
+"id": "EML-309",
+"check": 1,
+"result": "Route",
+"goes_to": "Trade Compliance"
+},
+{
+"id": "EML-310",
+"check": 7,
+"result": "Route",
+"goes_to": "Pricing Director"
+}
+]
