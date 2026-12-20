@@ -44,7 +44,8 @@ export function buildRequest(c: Config, r: RequestInput) {
     url: "https://api.anthropic.com/v1/messages",
     headers: {
       "content-type": "application/json",
-      "x-api-key": c.apiKey ?? "",
+      // Anthropic's API reference gives Authorization: Bearer as the header for an API key; x-api-key is the legacy fallback.
+      authorization: `Bearer ${c.apiKey ?? ""}`,
       "anthropic-version": c.anthropicVersion,
       "anthropic-beta": c.anthropicBeta,
     },
@@ -246,7 +247,19 @@ export async function runLive(c: Config, r: RequestInput, fetchImpl: typeof fetc
   // Give up after the configured time, so a stalled call cannot hold the function open until the platform's limit.
   const signal = AbortSignal.timeout(Math.round(c.modelTimeoutSeconds * 1000));
   const res = await fetchImpl(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body), signal });
-  if (!res.ok) throw new Error(`model call failed with status ${res.status}`);
+  if (!res.ok) {
+    // Log the API's own status, error type and message so a failed run can be diagnosed.
+    // The key is never part of an error body, and no request header is logged.
+    let detail = "";
+    try {
+      const err = ((await res.json()) as { error?: { type?: unknown; message?: unknown } }).error;
+      detail = `${String(err?.type ?? "unknown")}: ${String(err?.message ?? "").slice(0, 300)}`;
+    } catch {
+      detail = "no readable error body";
+    }
+    console.error(`model call failed: HTTP ${res.status} ${detail}`);
+    throw new Error(`model call failed with status ${res.status}`);
+  }
   const body = (await res.json()) as ApiResponse;
   return toTrace(c, r, body, startedAt, now());
 }

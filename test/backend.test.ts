@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import expected from "./expected-from-python.json";
 import { buildApp, PRESET_IDS, presetRequest, type Deps } from "../src/routes.js";
 import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude.js";
@@ -148,7 +148,7 @@ describe("POST /api/run", () => {
     expect(body.trace.run.cost_usd).toBeCloseTo((4000 * 1 + 500 * 2) / 1e6, 6);
     const sent = h.calls[0]!;
     expect(sent.url).toBe("https://api.anthropic.com/v1/messages");
-    expect(sent.headers).toMatchObject({ "x-api-key": "test-key", "anthropic-version": "2026-10-21", "anthropic-beta": "mcp-client-2025-11-20" });
+    expect(sent.headers).toMatchObject({ authorization: "Bearer test-key", "anthropic-version": "2026-10-21", "anthropic-beta": "mcp-client-2025-11-20" });
     expect(sent.body.system).toBe(SYSTEM_PROMPT);
     expect(sent.body.messages).toEqual([{ role: "user", content: requestText(presetRequest("SPR-107")!) }]);
     expect(sent.body.mcp_servers).toEqual([{ type: "url", url: ENV.MCP_PUBLIC_URL, name: "quorrin", authorization_token: ENV.MCP_TOKEN }]);
@@ -274,6 +274,22 @@ describe("MCP endpoint", () => {
     expect(list.result.tools.map((t: any) => t.name).sort()).toEqual(["get_agreements", "get_customer", "get_part", "get_rules"]);
     const call = await parse(await rpc(h, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_part", arguments: { part_number: "QUOR-CIRC-1008" } } }, ENV.MCP_TOKEN));
     expect(JSON.parse(call.result.content[0].text)).toMatchObject({ found: true, row: { export_controlled: "Yes" } });
+  });
+});
+
+describe("failure logging", () => {
+  it("logs the API's status and error message on a failed call, and never the key", async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args) => void lines.push(args.join(" ")));
+    const body = JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+    const h = harness(ENV, { respond: () => new Response(body, { status: 401 }) });
+    const res = await h.run({ preset: "SPR-101" });
+    spy.mockRestore();
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "model_call_failed" });
+    expect(lines.join("\n")).toContain("HTTP 401 authentication_error: invalid x-api-key");
+    expect(lines.join("\n")).not.toContain("test-key");
+    expect(lines.join("\n")).not.toContain("test-mcp-token");
   });
 });
 

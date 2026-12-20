@@ -110,6 +110,7 @@ export function buildApp(deps: Deps) {
       return c.json({ ...payload, cached: false });
     } catch (error) {
       // The run may still have been billed. Count the worst case so the budget guard stays safe.
+      console.error(`run failed for ${preset}: ${error instanceof Error ? `${error.name}: ${error.message}` : "unknown error"}`);
       await recordSpend(store, deps.now(), worstCaseRunUsd(config));
       return c.json({ error: error instanceof BadModelOutput ? "bad_model_output" : "model_call_failed" }, 502);
     }
