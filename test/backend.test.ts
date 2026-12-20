@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import expected from "./expected-from-python.json";
-import { buildApp, PRESET_IDS, presetRequest, type Deps } from "../src/app.js";
+import { buildApp, PRESET_IDS, presetRequest, type Deps } from "../src/routes.js";
 import { buildRequest, requestText, runLive, SYSTEM_PROMPT, toTrace, type ApiResponse } from "../src/claude.js";
 import { liveBlocker, readConfig, redisCredentials, worstCaseRunUsd } from "../src/config.js";
 import { decide } from "../src/engine.js";
@@ -331,4 +331,19 @@ describe("deployable under plain Node", () => {
     }
     expect(bad).toEqual([]);
   });
+  // Vercel tries app, then index, then server, and needs the one it picks to default-export the app.
+  it("has src/app.ts as the entry: it imports hono and default-exports the app", async () => {
+    const entries = readdirSync("src").filter((f) => /^(app|index|server)\.[cm]?[jt]s$/.test(f)).sort();
+    expect(entries).toEqual(["app.ts", "index.ts"]);
+    const text = readFileSync("src/app.ts", "utf8");
+    expect(text).toMatch(/from "hono"/);
+    expect(text).toMatch(/export default app;/);
+    const entry = (await import("../src/app.js")).default;
+    expect(typeof entry.fetch).toBe("function");
+    const res = await entry.fetch(new Request("https://backend.test/api/status"));
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as any).live).toBe(false);
+    expect((await import("../src/index.js")).default).toBe(entry);
+  });
+
 });

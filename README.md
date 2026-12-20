@@ -8,7 +8,7 @@ for a person to decide. The agent recommends, flags or routes. It never approves
 
 Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
 
-**Status on 2026-12-20:** written and tested (24 automated tests). Live runs are switched off. No live run has
+**Status on 2026-12-20:** written and tested (25 automated tests). Live runs are switched off. No live run has
 been made yet, so the Claude call and the Upstash adapter have only been tested against stand-ins. The demo page
 shows replays of recorded runs until that changes. This line is updated when it does.
 
@@ -56,8 +56,8 @@ A live run works like this:
 
 | Path | What's in it |
 | --- | --- |
-| `src/index.ts` | Entry point. Reads the environment and wires the real dependencies. |
-| `src/app.ts` | The four routes. |
+| `src/app.ts` | Entry point. Reads the environment and wires the real dependencies. Vercel starts here. |
+| `src/routes.ts` | The four routes. |
 | `src/claude.ts` | The system prompt, the Claude request and the trace builder. |
 | `src/config.ts` | Every setting, read from environment variables. |
 | `src/limits.ts` | Counters, cache, budget guard and the store adapters. |
@@ -86,7 +86,7 @@ Never commit a key or token. `.env*` files are ignored by git.
 
 ## Run the tests
 
-Needs Node 22 or later.
+Needs Node 22.
 
 ```
 npm install
@@ -100,7 +100,7 @@ The tests use a stand-in for the Claude API and for the store, so they need no k
 
 This runs on Vercel as a Hono app with Upstash Redis as the store.
 
-1. Import the repo as a new Vercel project. Vercel detects Hono from `src/index.ts`.
+1. Import the repo as a new Vercel project. Vercel detects Hono from `src/app.ts`.
 2. Add a Redis store and the environment variables above. Leave `LIVE_ENABLED` unset.
 3. Deploy. A new project's first deployment goes to production.
 4. Check that `GET /api/status` returns `"live": false` with `"reason": "switched_off"`.

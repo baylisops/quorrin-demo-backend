@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "description": "MCP server and live-run backend for the Quorrin Interconnect pricing demo. Made-up data only.",
-  "engines": { "node": ">=22" },
+  "engines": { "node": "22.x" },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
