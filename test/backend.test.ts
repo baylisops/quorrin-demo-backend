@@ -140,6 +140,30 @@ describe("reference calculation and lookups", () => {
     expect(getCustomer("C-09").found).toBe(false);
     expect(getRules().checks_in_order).toHaveLength(9);
   });
+  it("tells the model the result and the role for every check, in the reference's own words", () => {
+    const rules = getRules();
+    expect(rules.outcome_by_check.map((o) => o.check)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(rules.roles).toEqual(["Trade Compliance", "Requester", "Pricing Analyst", "Pricing Manager", "Pricing Director", "Vice President"]);
+    // Every answer the reference can give is one the rules spell out for the model, and the 43 tests reach all nine checks.
+    expect([...new Set(expected.map((e) => decide(requestFor(e.id)).check))].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    for (const e of expected) {
+      const d = decide(requestFor(e.id));
+      const row = rules.outcome_by_check.find((o) => o.check === d.check);
+      expect(rules.roles, e.id).toContain(d.goesTo);
+      if (d.check === 7) {
+        expect(row).toMatchObject({ result: d.result });
+        expect(row?.goes_to, e.id).toContain(d.goesTo);
+      } else if (d.check === 9) {
+        expect(d.result, e.id).toBe(d.goesTo === "Pricing Analyst" ? "Recommend" : "Route");
+        expect(row?.result).toBe("Recommend when it goes to the Pricing Analyst. Route when it goes to any other role");
+      } else {
+        expect({ id: e.id, result: row?.result, goes_to: row?.goes_to }).toEqual({ id: e.id, result: d.result, goes_to: d.goesTo });
+      }
+    }
+    // The two that failed live on Dec 20 because the rules did not say: two agreements, and a missing price.
+    expect(rules.outcome_by_check[5]).toEqual({ check: 6, result: "Flag", goes_to: "Pricing Manager" });
+    expect(rules.outcome_by_check[3]).toEqual({ check: 4, result: "Flag", goes_to: "Requester" });
+  });
 });
 
 describe("guardrail 1: live runs are off unless everything they need is set", () => {

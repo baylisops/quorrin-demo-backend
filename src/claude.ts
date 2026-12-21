@@ -24,11 +24,11 @@ Steps:
 2. Call get_part with the exact part number. A near match is not a match.
 3. Call get_customer with the customer ID.
 4. If the part was found, call get_agreements with the customer ID and the part's product family.
-5. Run the checks in the order get_rules gives. The first check that applies decides the result. Stop there.
+5. Run the checks in the order get_rules gives. The first check that applies decides the result. Stop there. Take "result" and "goes_to" from that check's entry in outcome_by_check. "goes_to" is exactly one name from roles, spelled the same way.
 6. Work the discount and the margin only if checks 1 to 5 do not apply. Compare unrounded values.
 
 Reply with one JSON object and nothing else:
-{"result":"Recommend" | "Flag" | "Route","goes_to":"<role>","deciding_check":<1-9>,"why":"<one sentence with the numbers or the missing item>","next_step":"<who decides and the reason, in words only>","checks":[{"check":<number>,"applies":<true|false>,"evidence":"<short>"}],"numbers":null | {"quantity_break":"1-99" | "100-499" | "500+","book_price":<number>,"discount":<fraction>,"margin":<fraction>,"agreement_price":<number or null>}}
+{"result":"Recommend" | "Flag" | "Route","goes_to":"<one name from roles>","deciding_check":<1-9>,"why":"<one sentence with the numbers or the missing item>","next_step":"<who decides and the reason, in words only>","checks":[{"check":<number>,"applies":<true|false>,"evidence":"<short>"}],"numbers":null | {"quantity_break":"1-99" | "100-499" | "500+","book_price":<number>,"discount":<fraction>,"margin":<fraction>,"agreement_price":<number or null>}}
 "checks" lists every check you ran, in order, from check 1 up to and including the deciding check. The deciding check has "applies": true. Every check before it has "applies": false. Check 9 applies when none of checks 1 to 8 does. "numbers" is null when no price work was done.`;
 
 export function requestText(r: RequestInput): string {
