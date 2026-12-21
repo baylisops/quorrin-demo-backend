@@ -42,7 +42,9 @@ export function outcomeByCheck(): { check: number; result: string; goes_to: stri
     {
       check: 7,
       result: "Route",
-      goes_to: `${highest?.role ?? ""}. ${TOP_ROLE} instead when the discount is over ${((highest?.upToPct ?? 0) / 100).toFixed(2)}`,
+      // Written as a percent, not "0.30": the model repeats this wording in its next step, and the
+      // server reads a number with two decimals there as a price.
+      goes_to: `${highest?.role ?? ""}. ${TOP_ROLE} instead when the discount is over ${highest?.upToPct ?? 0}%`,
     },
     { check: 8, result: "Recommend", goes_to: lowest },
     {
