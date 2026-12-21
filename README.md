@@ -147,7 +147,7 @@ Known limits:
 | `src/mcp.ts`, `src/lookups.ts` | The MCP server and its four lookups. |
 | `src/reference.ts`, `src/engine.ts` | The made-up data and the reference calculation. |
 | `src/tests-data.ts`, `test/` | The test requests and the automated tests. |
-| `.github/workflows/ci.yml` | Typecheck, lint and tests on every push and pull request. |
+| `.github/workflows/ci.yml` | Typecheck, lint and tests on every pull request and every push to `main`. |
 
 ## Environment variables
 

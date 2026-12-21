@@ -1,4 +1,4 @@
-# Runs on every push and pull request: typecheck, lint and the tests.
+# Runs on every pull request and every push to main: typecheck, lint and the tests.
 # The tests use a stand-in for the Claude API and for the store, so this needs no secret and costs nothing.
 name: CI
 
