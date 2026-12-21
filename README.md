@@ -1,12 +1,24 @@
-# quorrin-demo-backend
+# Quorrin pricing agent: live backend and MCP server
 
-The live-run backend and MCP server behind the pricing agent demo at
-[mikebaylis.com/demo/pricing-agent](https://mikebaylis.com/demo/pricing-agent).
+A working AI agent demo. Claude reviews a special price request against nine pricing rules, looks up the data
+through a read-only MCP server, and hands the request to the person who is allowed to decide. It never approves a
+price. Plain code checks every live answer against a reference calculation before the page shows it.
 
-The demo shows an AI agent reviewing a special price request against a company's pricing rules, then stopping
-for a person to decide. The agent recommends, flags or routes. It never approves a price.
+**Try it:** [mikebaylis.com/demo/pricing-agent](https://mikebaylis.com/demo/pricing-agent) · **Built by** Mike
+Baylis with Claude · **Data:** made up. Quorrin Interconnect is a fictional company, and so is every part,
+customer, price, cost and agreement in this repo.
 
-Quorrin Interconnect is a fictional company. Every part, customer, price, cost and agreement in this repo is made up.
+| | |
+| --- | --- |
+| Live runs | Five preset requests, about 10 seconds and about 2 cents each |
+| Checked | 25 of 25 fresh live runs passed the server's check, Dec 20, 2026 |
+| MCP server | Four read-only lookups: `get_rules`, `get_part`, `get_customer`, `get_agreements` |
+| Guardrails | Preset requests only, caps per visitor and per day, a monthly budget guard, an off switch |
+
+**The MCP server, in plain words:** a small, read-only service that gives Claude four lookups: the pricing rules,
+a part from the price book, a customer, and that customer's agreements. MCP, the Model Context Protocol, is an
+open standard for connecting AI models to tools and data. In a real company the same four lookups would point at
+the ERP, the CRM and the contract library. Claude can read through them but cannot change anything.
 
 **Status:** deployed. Live runs are switched on and off at the server, and the demo page shows whether they are on
 right now. What has been confirmed against the real services, and what has not, is listed
