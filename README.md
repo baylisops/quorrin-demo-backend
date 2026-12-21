@@ -105,11 +105,11 @@ those blocks stop matching.
 ## Threat model, in short
 
 What this is: a public demo that spends a small amount of money per run and shows made-up data. There is no
-customer data, no account and nothing to steal except the API key and the run budget.
+customer data, no account and nothing of value except the API key and the run budget.
 
 | Risk | What stops or bounds it |
 | --- | --- |
-| Someone runs up the bill | Presets only, both caps, the cache, and the budget reserved before each call (guardrails 3 to 6). In this deployment the API key also sits in its own Console workspace with a monthly spend limit. |
+| Excess spending | Presets only, both caps, the cache, and the budget reserved before each call (guardrails 3 to 6). In this deployment the API key also sits in its own Console workspace with a monthly spend limit. |
 | Another site or a script uses up the day's runs so real visitors are refused | The `Origin` and content-type check (guardrail 2). This stops other pages and casual scripts. It does not stop someone who forges the header from their own machine. For them the per-visitor caps apply: with the defaults one address gets 12 runs an hour and 20 a day, so one address cannot use up a day's 40 on its own. Someone with two or more addresses still could. They could not pass the budget. |
 | A visitor fakes their address to dodge the per-visitor cap | The address is read from `x-forwarded-for`, which Vercel overwrites with the connecting address. This holds on Vercel with nothing in front of it. Behind another proxy it would need revisiting. |
 | Prompt injection | No visitor text reaches the model. The request is built from a preset, and the tools return fixed made-up data. |
@@ -202,22 +202,23 @@ This runs on Vercel as a Hono app with Upstash Redis as the store.
 
 ## Confirmed and not confirmed
 
-Confirmed on Dec 20, 2026, in production, on the version before the checks in "What verified means" were
-tightened:
+Confirmed on Dec 20, 2026, in production:
 
-- Three live runs, each matching the reference calculation: SPR-107 called directly, SPR-107 from the demo page,
-  and the export-controlled request SPR-120 from a phone.
-- How long a run takes. Two of those runs were timed by the server at 11.3 and 6.8 seconds. The 60-second timeout
-  stays as a wide margin.
+- All five presets were run live. Two (SPR-119 and SPR-123) failed their first live run: the model's decisions were
+  right, but its result label and role name did not match the reference word for word, so the server hid both runs.
+  Pull request #3 made `get_rules` return the result and the role for each check (`outcome_by_check`, `roles`), and
+  both then passed. One later run was hidden because a rule line said "0.30": the model repeated it in its next
+  step, and the check read it as a price. Pull request #4 changed it to "30%".
+- On the resulting deployment (860b4fc), 25 fresh live runs, five of each preset and 10 minutes apart so none came
+  from the cache, all passed the server's check. Each result and role matched the reference. Runs took 3.7 to 10.6
+  seconds and cost about 2.3 cents each.
 - The Upstash adapter against the real database: counters, cache and expiries were read and written.
-- One call before those failed in under a second, before the model answered. Its status code was not captured, so
-  the cause is not established. Error logging was added afterwards.
 
 Not confirmed:
 
-- Three of the five presets have not been run live: SPR-101, SPR-119 and SPR-123.
-- The tightened checks have been tested against a stand-in for the Claude API only. How often a real run fails
-  one of them is not known.
+- How often live runs are hidden over a longer period. The host's logs are the only record.
+- `discount_limits` in `get_rules` still says "over 0.30" for the Vice President. No live preset goes to the Vice
+  President, so it has not caused a hidden run.
 - The limits and the budget under many requests at once are tested against an in-memory store. The same tests
   against a real Upstash database are written (`test/upstash.integration.test.ts`) and have not been run.
 - The automated tests call neither the Claude API nor a real store.
