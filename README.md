@@ -207,8 +207,8 @@ Confirmed on Dec 20, 2026, in production:
 - All five presets were run live. Two (SPR-119 and SPR-123) failed their first live run: the model's decisions were
   right, but its result label and role name did not match the reference word for word, so the server hid both runs.
   Pull request #3 made `get_rules` return the result and the role for each check (`outcome_by_check`, `roles`), and
-  both then passed. One later run was hidden because a rule line said "0.30", which the price check read as a
-  price. Pull request #4 changed it to "30%".
+  both then passed. One later run was hidden because a rule line said "0.30": the model repeated it in its next
+  step, and the check read it as a price. Pull request #4 changed it to "30%".
 - On the resulting deployment (860b4fc), 25 fresh live runs, five of each preset and 10 minutes apart so none came
   from the cache, all passed the server's check. Each result and role matched the reference. Runs took 3.7 to 10.6
   seconds and cost about 2.3 cents each.
