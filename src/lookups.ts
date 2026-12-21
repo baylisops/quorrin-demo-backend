@@ -13,6 +13,45 @@ import {
   TODAY,
   TOP_ROLE,
 } from "./reference.js";
+import type { Outcome } from "./types.js";
+
+// What each check gives when it is the first one that applies: the result and the role it goes to.
+// The model copies "result" and "goes_to" from this table. Without it the rules name the checks but
+// not what each one leads to, so the model has to guess the wording ("Route" for "Flag", "Sales rep"
+// for "Requester"). The reference calculation in engine.ts holds the same facts in its own table and
+// in decide(). That file is pinned to the demo page's copy, so the table is written out here, and a
+// test checks it against the reference's answer for every one of the 43 test requests.
+const FIXED_OUTCOMES: { check: number; result: Outcome; goes_to: string }[] = [
+  { check: 1, result: "Route", goes_to: "Trade Compliance" },
+  { check: 2, result: "Flag", goes_to: "Requester" },
+  { check: 3, result: "Flag", goes_to: "Requester" },
+  { check: 4, result: "Flag", goes_to: "Requester" },
+  { check: 5, result: "Flag", goes_to: "Pricing Analyst" },
+  { check: 6, result: "Flag", goes_to: "Pricing Manager" },
+];
+
+// Every role a request can go to, spelled the way the reference calculation spells it.
+export const ROLES = ["Trade Compliance", "Requester", ...LIMITS.map((l) => l.role), TOP_ROLE];
+
+// Checks 7 and 9 depend on the discount, so they are written with the same limits the reference uses.
+export function outcomeByCheck(): { check: number; result: string; goes_to: string }[] {
+  const lowest = LIMITS[0]?.role ?? "";
+  const highest = LIMITS.at(-1);
+  return [
+    ...FIXED_OUTCOMES,
+    {
+      check: 7,
+      result: "Route",
+      goes_to: `${highest?.role ?? ""}. ${TOP_ROLE} instead when the discount is over ${((highest?.upToPct ?? 0) / 100).toFixed(2)}`,
+    },
+    { check: 8, result: "Recommend", goes_to: lowest },
+    {
+      check: 9,
+      result: `Recommend when it goes to the ${lowest}. Route when it goes to any other role`,
+      goes_to: "The role whose discount limit covers the discount. See discount_limits",
+    },
+  ];
+}
 
 export function getRules() {
   return {
@@ -32,6 +71,8 @@ export function getRules() {
       [TOP_ROLE]: "over 0.30",
     },
     checks_in_order: Object.entries(CHECK_TEXT).map(([n, text]) => ({ check: Number(n), text })),
+    outcome_by_check: outcomeByCheck(),
+    roles: ROLES,
     edge_rules: [
       "Check 1 comes before everything else, even when the request is incomplete or the customer is unknown.",
       "Checks 1 to 5 decide whether a request can be priced at all. If one applies, no discount or margin is worked.",

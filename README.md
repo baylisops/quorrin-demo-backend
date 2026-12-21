@@ -38,6 +38,8 @@ A live run works like this:
    rules, the part, the customer and the agreements through four read-only tools. The model's instructions are
    the short system prompt in `src/claude.ts`, written from the same rules as the skill. A live run does not
    load the skill file, and the trace says so in `run.instructions`.
+   `get_rules` returns the nine checks in order and, for each one, the result and the role it leads to
+   (`outcome_by_check`, `roles`), so the model copies those words instead of choosing its own.
 4. It builds a trace from the API's own `mcp_tool_use` and `mcp_tool_result` blocks. The lookup steps on the page
    are what the API reported, not the model's account of what it did.
 5. Plain code in `src/verify.ts` checks the run. A run that fails any check comes back with `verified: false`.
