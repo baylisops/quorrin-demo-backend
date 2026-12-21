@@ -2,9 +2,11 @@
 // response into a trace. The visitor never supplies any text: the request text is built here from a preset.
 
 import type { Config } from "./config.js";
-import { decide, type RequestInput } from "./engine.js";
+import type { RequestInput } from "./engine.js";
+import { logEvent } from "./log.js";
 import { CHECK_SHORT, CHECK_TEXT } from "./reference.js";
 import type { Outcome, Trace, TraceStep } from "./types.js";
+import { verify, type ModelAnswer } from "./verify.js";
 
 export const SERVER_NAME = "quorrin";
 
@@ -27,7 +29,7 @@ Steps:
 
 Reply with one JSON object and nothing else:
 {"result":"Recommend" | "Flag" | "Route","goes_to":"<role>","deciding_check":<1-9>,"why":"<one sentence with the numbers or the missing item>","next_step":"<who decides and the reason, in words only>","checks":[{"check":<number>,"applies":<true|false>,"evidence":"<short>"}],"numbers":null | {"quantity_break":"1-99" | "100-499" | "500+","book_price":<number>,"discount":<fraction>,"margin":<fraction>,"agreement_price":<number or null>}}
-List only the checks you ran, in order. "numbers" is null when no price work was done.`;
+"checks" lists every check you ran, in order, from check 1 up to and including the deciding check. The deciding check has "applies": true. Every check before it has "applies": false. Check 9 applies when none of checks 1 to 8 does. "numbers" is null when no price work was done.`;
 
 export function requestText(r: RequestInput): string {
   return [
@@ -66,16 +68,7 @@ export interface ApiResponse {
   content?: Block[];
   usage?: { input_tokens?: number; output_tokens?: number };
   model?: string;
-}
-
-interface ModelAnswer {
-  result: Outcome;
-  goes_to: string;
-  deciding_check: number;
-  why: string;
-  next_step: string;
-  checks: { check: number; applies: boolean; evidence: string }[];
-  numbers: Record<string, unknown> | null;
+  stop_reason?: string | null;
 }
 
 export class BadModelOutput extends Error {}
@@ -110,7 +103,7 @@ function parseAnswer(text: string): ModelAnswer {
     checks: Array.isArray(a.checks)
       ? a.checks.filter((c) => c && typeof c.check === "number").map((c) => ({ check: c.check, applies: c.applies === true, evidence: String(c.evidence ?? "") }))
       : [],
-    numbers: a.numbers && typeof a.numbers === "object" ? (a.numbers as Record<string, unknown>) : null,
+    numbers: a.numbers && typeof a.numbers === "object" ? (a.numbers) : null,
   };
 }
 
@@ -126,6 +119,8 @@ function parseJson(text: string): Record<string, unknown> {
 export interface RunResult {
   trace: Trace;
   verified: boolean;
+  /** Which of the server's checks failed. Empty when verified. */
+  failed: string[];
   costUsd: number;
 }
 
@@ -153,9 +148,9 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
     add({
       type: "lookup",
       caption: CAPTIONS[b.name] ?? `Called ${b.name}`,
-      source: { kind: "mcp", server: String(b.server_name ?? SERVER_NAME), tool: b.name },
+      source: { kind: "mcp", server: typeof b.server_name === "string" ? b.server_name : SERVER_NAME, tool: b.name },
       reported_by: "api",
-      inputs: (b.input as Record<string, unknown>) ?? {},
+      inputs: b.input !== null && typeof b.input === "object" && !Array.isArray(b.input) ? (b.input) : {},
       outputs: textBlock ? parseJson(String(textBlock.text)) : { error: "no result returned" },
       is_error: result?.is_error === true,
     });
@@ -176,21 +171,15 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
   if (answer.numbers) add({ type: "calculation", caption: "Worked the numbers", reported_by: "model", outputs: answer.numbers });
   answer.checks.filter((k) => k.check > 5).forEach(check);
 
-  const expected = decide(r);
-  const wording = /\bapproved\b/i.test(`${answer.why} ${answer.next_step}`);
-  const verified =
-    !wording && expected.result === answer.result && expected.goesTo === answer.goes_to && expected.check === answer.deciding_check;
+  // The server's own checks. See verify.ts for exactly what each one compares.
+  const verdict = verify(r, answer, steps, res.stop_reason ?? null);
+  const verified = verdict.verified;
   add({
     type: "verify",
     caption: "Checked against the reference calculation",
     source: { kind: "server", name: "reference calculation" },
     reported_by: "server",
-    outputs: {
-      price_book_row_matches: verified,
-      matches_reference: verified,
-      approval_wording_found: wording,
-      reference: { result: expected.result, goes_to: expected.goesTo, deciding_check: expected.check },
-    },
+    outputs: verdict.outputs,
   });
 
   const inTok = res.usage?.input_tokens ?? 0;
@@ -200,8 +189,11 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
     trace_version: "1.1",
     run: {
       run_id: `${r.id}_live_${startedAt.toISOString()}`,
+      // The trace format names the job by the skill. A live run does not load the skill file: its
+      // instructions are SYSTEM_PROMPT above, written from the same rules. "instructions" says so.
       skill: "reviewing-special-price-requests",
       skill_version: "live-1",
+      instructions: "A short system prompt in src/claude.ts, written from the skill's rules. Not the skill file.",
       run_number: null,
       surface: "Claude API with the MCP connector",
       model: res.model ?? c.model,
@@ -239,7 +231,7 @@ export function toTrace(c: Config, r: RequestInput, res: ApiResponse, startedAt:
       decided_at: null,
     },
   };
-  return { trace, verified, costUsd };
+  return { trace, verified, failed: verdict.failed, costUsd };
 }
 
 export async function runLive(c: Config, r: RequestInput, fetchImpl: typeof fetch, now: () => Date): Promise<RunResult> {
@@ -251,14 +243,16 @@ export async function runLive(c: Config, r: RequestInput, fetchImpl: typeof fetc
   if (!res.ok) {
     // Log the API's own status, error type and message so a failed run can be diagnosed.
     // The key is never part of an error body, and no request header is logged.
-    let detail = "";
+    let type = "unknown";
+    let message = "no readable error body";
     try {
       const err = ((await res.json()) as { error?: { type?: unknown; message?: unknown } }).error;
-      detail = `${String(err?.type ?? "unknown")}: ${String(err?.message ?? "").slice(0, 300)}`;
+      if (typeof err?.type === "string") type = err.type;
+      message = typeof err?.message === "string" ? err.message.slice(0, 300) : "";
     } catch {
-      detail = "no readable error body";
+      // keep the defaults
     }
-    console.error(`model call failed: HTTP ${res.status} ${detail}`);
+    logEvent("model_call_failed", { preset: r.id, http_status: res.status, error_type: type, error_message: message });
     throw new Error(`model call failed with status ${res.status}`);
   }
   const body = (await res.json()) as ApiResponse;

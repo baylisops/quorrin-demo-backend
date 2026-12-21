@@ -42,7 +42,7 @@ const ROWS: Row[] = [
   ["SPR-111", "rules", "2026-12-15", "Hard: discount exactly 10%", "C-04", "QUOR-CIRC-1003", 10, 27.9, null],
   ["SPR-112", "rules", "2026-12-16", "Hard: discount exactly 20%", "C-02", "QUOR-HARN-5002", 20, 39.6, null],
   ["SPR-113", "rules", "2026-12-16", "Hard: margin exactly at the floor", "C-01", "QUOR-BKSH-4004", 500, 18.0, null],
-  ["SPR-114", "rules", "2026-12-16", "Hard: one cent under the floor (shows as 30.0%)", "C-04", "QUOR-BKSH-4004", 500, 17.99, null],
+  ["SPR-114", "rules", "2026-12-16", "Hard: one cent under the floor (29.96%, not 30%)", "C-04", "QUOR-BKSH-4004", 500, 17.99, null],
   ["SPR-115", "rules", "2026-12-16", "Requested price equals the agreement price", "C-02", "QUOR-BKSH-4002", 150, 10.92, null],
   ["SPR-116", "rules", "2026-12-16", "One cent under the agreement price", "C-02", "QUOR-BKSH-4002", 150, 10.91, null],
   ["SPR-117", "rules", "2026-12-16", "Agreement exists but for another product family", "C-01", "QUOR-RECT-2004", 300, 25.0, null],
