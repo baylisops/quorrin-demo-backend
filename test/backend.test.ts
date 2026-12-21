@@ -160,6 +160,12 @@ describe("reference calculation and lookups", () => {
         expect({ id: e.id, result: row?.result, goes_to: row?.goes_to }).toEqual({ id: e.id, result: d.result, goes_to: d.goesTo });
       }
     }
+    // The model repeats the table's wording in its next step, so nothing in it may read as a price or as an approval.
+    for (const o of rules.outcome_by_check) {
+      expect(priceInText(`${o.result} ${o.goes_to}`), `check ${o.check}`).toBe(false);
+      expect(approvalWording(`${o.result} ${o.goes_to}`), `check ${o.check}`).toBe(false);
+    }
+    expect(rules.outcome_by_check[6]?.goes_to).toBe("Pricing Director. Vice President instead when the discount is over 30%");
     // The two that failed live on Dec 20 because the rules did not say: two agreements, and a missing price.
     expect(rules.outcome_by_check[5]).toEqual({ check: 6, result: "Flag", goes_to: "Pricing Manager" });
     expect(rules.outcome_by_check[3]).toEqual({ check: 4, result: "Flag", goes_to: "Requester" });
